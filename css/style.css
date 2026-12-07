@@ -248,3 +248,5 @@ details.box summary{font-weight:700;cursor:pointer}
 .school-banner{display:flex;gap:12px;align-items:center;background:#fff;border-radius:18px;padding:12px 14px;box-shadow:var(--sh);margin-bottom:12px;border-inline-start:5px solid var(--p)}
 .school-banner .s-ic{font-size:1.8rem}.school-banner b{display:block}.school-banner small{color:var(--mut);display:block;line-height:1.6}
 .icons{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}.ic-pick{border:2px solid var(--line);background:#fff;border-radius:12px;font-size:1.4rem;width:46px;height:46px}.ic-pick.on{border-color:var(--p);background:var(--pl)}
+.school-card.main{border-color:var(--p);background:linear-gradient(180deg,#fff,var(--pl));margin:10px 0 14px;text-align:start}.school-card.main b{font-size:1.15rem;color:var(--p)}
+.grade-title{font-weight:800;color:var(--p);margin:14px 0 6px}

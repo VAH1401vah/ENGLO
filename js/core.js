@@ -8,7 +8,7 @@ export const state = { me: null, schoolId: null, school: null, schools: [], clas
 export const isStaff = p => !!p && (p.role === 'teacher' || p.role === 'admin');
 export const go = h => { location.hash = '#/' + h; };
 export const onLeave = fn => state.cleanups.push(fn);
-export const className = id => state.classes.find(c => c.id === id)?.name || '—';
+export const className = id => { const c = state.classes.find(c => c.id === id); return c ? (c.grade ? `${c.name} — ${c.grade}` : c.name) : '—'; };
 
 export const LEVELS = [
   { min: 0, name: 'مبتدئة', icon: '🌱' }, { min: 100, name: 'مستكشفة', icon: '🔍' }, { min: 300, name: 'نشيطة', icon: '⚡' },

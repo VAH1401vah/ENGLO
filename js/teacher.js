@@ -6,6 +6,7 @@ import { MODES, availableModes, parseWords, wordsToText } from './activities.js'
 import { printWorksheet, printLoginCards } from './print.js';
 import { speak } from './speech.js';
 
+export const GRADES = ['الأول المتوسط', 'الثاني المتوسط', 'الثالث المتوسط', 'فصول التربية الفكرية'];
 const pct = (a) => a.total ? Math.round(a.score / a.total * 100) : 0;
 
 export async function viewTeacherHome(v) {
@@ -18,16 +19,25 @@ export async function viewTeacherHome(v) {
     <div class="stats">${[['👧', studs.length, 'طالبة', ''], ['🏫', state.classes.length, 'فصل', ''], ['📚', lists.length, 'قائمة', 't/lists'], ['📝', acts.length, 'مهمة', 't/activities'], ['🎙️', pending, 'تسجيل ينتظر', 't/recordings']]
       .map(([i, n, t, h]) => `<a class="stat ${h === 't/recordings' && n ? 'alert' : ''}" ${h ? `href="#/${h}"` : ''}><span>${i}</span><b>${n}</b><small>${t}</small></a>`).join('')}</div>
     <div class="row between"><h3 class="sec-title">🏫 الفصول</h3><button class="btn" data-add>＋ فصل</button></div>
-    <div class="cards-grid">${state.classes.map(c => { const n = studs.filter(s => s.class_id === c.id); const pts = n.reduce((a, s) => a + s.points, 0);
-      return `<a class="list-card" href="#/t/class/${c.id}"><div class="lc-top"><span class="lc-ic">🏫</span><span class="muted small">${esc(c.grade || '')}</span></div><b>${esc(c.name)}</b>
-        <div class="muted small">${n.length} طالبة • ${pts} نقطة</div></a>`; }).join('') || empty('🏫', 'أضيفي أول فصل')}</div>
+    ${state.classes.length ? [...GRADES, ...new Set(state.classes.map(c => c.grade || 'أخرى'))].filter((g, i, a) => a.indexOf(g) === i && state.classes.some(c => (c.grade || 'أخرى') === g)).map(g => `
+      <div class="grade-title">🎓 ${esc(g)}</div><div class="cards-grid">${state.classes.filter(c => (c.grade || 'أخرى') === g).map(c => { const n = studs.filter(s => s.class_id === c.id); const pts = n.reduce((a, s) => a + s.points, 0);
+      return `<a class="list-card" href="#/t/class/${c.id}"><div class="lc-top"><span class="lc-ic">🏫</span></div><b>${esc(c.name)}</b>
+        <div class="muted small">${n.length} طالبة • ${pts} نقطة</div></a>`; }).join('')}</div>`).join('') : empty('🏫', 'أضيفي أول فصل')}
     <h3 class="sec-title">⚡ اختصارات</h3>
     <div class="tiles-grid">${[['t/lists', '📚', 'قوائم الكلمات'], ['t/activities', '📝', 'اختبارات ومهام'], ['t/recordings', '🎙️', 'التسجيلات'], ['messages', '💬', 'الرسائل'],
       ['projects', '🖼️', 'المشاريع'], ['rank', '🏆', 'لوحة الشرف'], ['games', '🎮', 'تجربة الألعاب'], ['help', '❓', 'طريقة الاستخدام']].map(([h, i, t]) => `<a class="tile-link" href="#/${h}"><span>${i}</span>${t}</a>`).join('')}</div>`;
-  $('[data-add]', v).onclick = async () => {
-    const name = await promptBox('اسم الفصل', { placeholder: 'مثال: ١/٢' }); if (!name) return;
-    const grade = await promptBox('الصف (اختياري)', { placeholder: 'الأول المتوسط', okText: 'إضافة' });
-    const c = await db.addClass({ school_id: state.schoolId, name, grade: grade || null }); state.classes.push(c); toast('تمت الإضافة', 'ok'); viewTeacherHome(v);
+  $('[data-add]', v).onclick = () => {
+    const m = modal(`<h3>＋ فصل جديد</h3>
+      <label>المرحلة / الصف<select class="input" data-g>${GRADES.map(g => `<option>${g}</option>`).join('')}</select></label>
+      <label>اسم الفصل<input class="input" data-n placeholder="مثال: ١/١"></label>
+      <p class="muted small">💡 يمكنك إضافة عدة فصول مرة واحدة بفاصلة: ١/١، ١/٢، ١/٣</p>
+      <button class="btn big" data-ok>إضافة</button>`);
+    $('[data-ok]', m.el).onclick = async (e) => {
+      const names = $('[data-n]', m.el).value.split(/[،,]/).map(x => x.trim()).filter(Boolean); if (!names.length) return toast('اكتبي اسم الفصل', 'err');
+      e.target.disabled = true; const grade = $('[data-g]', m.el).value;
+      try { for (const name of names) state.classes.push(await db.addClass({ school_id: state.schoolId, name, grade })); m.close(); toast('تمت الإضافة ✅', 'ok'); viewTeacherHome(v); }
+      catch (er) { toast(er.message, 'err'); e.target.disabled = false; }
+    };
   };
 }
 
@@ -65,7 +75,7 @@ async function studentModal(s, refresh) {
   const m = modal(`<h3>👧 ${esc(s.full_name)}</h3><p class="muted">رقم الدخول: <b>${esc(s.login_no || '')}</b> • الرمز السري: <b>${esc(codes[s.id] || '—')}</b></p>
     <div class="stats small">${[['⭐', s.points, 'نقطة'], ['🎯', st.attempts, 'نشاط'], ['📊', st.avg + '%', 'متوسط'], ['🏅', st.badges.length, 'وسام']].map(([i, n, t]) => `<div class="stat"><span>${i}</span><b>${n}</b><small>${t}</small></div>`).join('')}</div>
     <div class="row wrap"><button class="btn" data-bonus>🎁 نقاط مكافأة</button><button class="btn ghost" data-cert>🎓 شهادة</button><a class="btn ghost" href="#/progress/${s.id}">📈 التفاصيل</a><a class="btn ghost" href="#/messages/${s.id}">💬 رسالة</a></div>
-    <div class="row wrap"><label class="muted small">نقل لفصل:</label><select class="input sm" data-move>${state.classes.map(c => `<option value="${c.id}" ${c.id === s.class_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+    <div class="row wrap"><label class="muted small">نقل لفصل:</label><select class="input sm" data-move>${state.classes.map(c => `<option value="${c.id}" ${c.id === s.class_id ? 'selected' : ''}>${esc(className(c.id))}</option>`).join('')}</select>
       <button class="btn ghost" data-rename>✏️ الاسم</button><button class="btn ghost danger-t" data-del>🗑️ حذف</button></div>`, { wide: true });
   $$('a', m.el).forEach(a => a.addEventListener('click', () => m.close()));
   $('[data-bonus]', m.el).onclick = async () => { const n = await promptBox('عدد النقاط', { type: 'number', value: '10' }); if (!n || isNaN(+n)) return;
@@ -113,7 +123,7 @@ export async function viewTListEdit(v, { id }, draft = null) {
     ${draft ? '<p class="box ai-note">✨ هذه نتيجة الذكاء الاصطناعي — راجعيها وعدّلي ما تريدين ثم احفظي. يمكن أن يخطئ أحياناً.</p>' : ''}
     <div class="form-grid"><label>العنوان<input class="input" data-title value="${esc(l.title)}" placeholder="Jobs — المهن"></label>
     <label>الوحدة / الدرس<input class="input" data-unit value="${esc(l.unit || '')}" placeholder="Unit 1"></label>
-    <label>لمن؟<select class="input" data-cls><option value="">كل فصول المدرسة</option>${state.classes.map(c => `<option value="${c.id}" ${c.id === l.class_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label></div>
+    <label>لمن؟<select class="input" data-cls><option value="">كل فصول المدرسة</option>${state.classes.map(c => `<option value="${c.id}" ${c.id === l.class_id ? 'selected' : ''}>${esc(className(c.id))}</option>`).join('')}</select></label></div>
     <div class="box"><b>📖 الكلمات</b> — كل كلمة في سطر:<div class="code en" dir="ltr">word | المعنى | A sentence with the word. | Category</div>
       <p class="muted small">الجملة والتصنيف اختياريان: الجملة تفعّل «كلمة في جملة»، والتصنيف (مثل Fruits / Vegetables) يفعّل «التصنيف» و«الكلمة الشاذة». يمكن النسخ من Excel مباشرة.</p>
       <textarea class="input en" dir="ltr" rows="12" data-words placeholder="apple | تفاحة | I eat an apple every day. | Fruits">${esc(wordsToText(l.words))}</textarea></div>
@@ -197,7 +207,7 @@ function newActivity(lists, done) {
     <div class="seg" data-kind><button data-v="test" class="on">📝 اختبار (محاولة واحدة)</button><button data-v="practice">✏️ ورقة عمل تفاعلية</button></div>
     <label>العنوان<input class="input" data-title placeholder="اختبار الوحدة الأولى"></label>
     <label>قائمة الكلمات<select class="input" data-list>${lists.map(l => `<option value="${l.id}">${esc(l.title)}</option>`).join('')}</select></label>
-    <label>الفصل<select class="input" data-cls><option value="">كل الفصول</option>${state.classes.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label>
+    <label>الفصل<select class="input" data-cls><option value="">كل الفصول</option>${state.classes.map(c => `<option value="${c.id}">${esc(className(c.id))}</option>`).join('')}</select></label>
     <label>أنواع الأسئلة</label><div class="types"></div>
     <div class="form-grid"><label>عدد الأسئلة<input class="input" type="number" min="3" max="40" value="10" data-n></label><label>آخر موعد (اختياري)<input class="input" type="date" data-due></label></div>
     <button class="btn big" data-save>حفظ ونشر للطالبات</button>`, { wide: true });
@@ -247,7 +257,7 @@ export async function viewAdmin(v) {
   const sName = id => schools.find(s => s.id === id)?.name || '—';
   v.innerHTML = `<h2 class="page-title">⚙️ الإدارة العامة</h2>
     <div class="row between"><h3 class="sec-title">🏫 المدارس (${schools.length})</h3><button class="btn" data-adds>＋ مدرسة</button></div>
-    <div class="table-wrap"><table class="tbl"><tr><th>المدرسة</th><th>المنسّقة</th><th>المديرة</th><th>معلمات</th><th></th></tr>${schools.map(s => `<tr><td>${esc(s.icon || '🏫')} <b>${esc(s.name)}</b> ${s.id === state.schoolId ? '<span class="pill">الحالية</span>' : ''}<br><small class="muted">${esc(s.region || '')}</small></td>
+    <div class="table-wrap"><table class="tbl"><tr><th>المدرسة</th><th>المنسّقة</th><th>المديرة</th><th>معلمات</th><th></th></tr>${schools.map(s => `<tr><td>${esc(s.icon || '🏫')} <b>${esc(s.name)}</b> ${s.id === state.schoolId ? '<span class="pill">تديرينها الآن</span>' : ''}<br><small class="muted">${esc(s.region || '')}</small></td>
       <td>${esc(s.coordinator || '—')}</td><td>${esc(s.principal || '—')}</td><td>${staff.filter(p => p.school_id === s.id).length}</td>
       <td class="nowrap"><button class="btn sm" data-use="${s.id}">إدارتها</button><button class="btn sm ghost" data-edit="${s.id}">✏️</button><button class="btn sm ghost danger-t" data-dels="${s.id}">🗑️</button></td></tr>`).join('')}</table></div>
     ${schools.length ? '' : empty('🏫', 'أضيفي مدرستك الأولى والمدارس المشاركة')}

@@ -9,7 +9,7 @@ export async function viewRank(v) {
   v.innerHTML = `<h2 class="page-title">🏆 لوحة الشرف</h2>
     <div class="seg" data-period><button data-v="week" class="on">هذا الأسبوع</button><button data-v="all">كل الوقت</button></div>
     <div class="seg" data-scope><button data-v="class" class="on">${staff ? '' : 'فصلي'}</button><button data-v="school">المدرسة</button></div>
-    ${staff ? `<select class="input" data-cls>${state.classes.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>` : ''}
+    ${staff ? `<select class="input" data-cls>${state.classes.map(c => `<option value="${c.id}">${esc(className(c.id))}</option>`).join('')}</select>` : ''}
     <div class="board"></div>`;
   let useSchool = false;
   if (staff) $('[data-scope] [data-v=class]', v).textContent = 'الفصل';

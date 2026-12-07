@@ -75,7 +75,7 @@ async function viewLogin(v) {
       <button class="btn big">دخول</button><p class="small">معلمة جديدة؟ <a href="#/signup">أنشئي حساباً</a></p></form>
     ${db.mode === 'demo' ? `<div class="demo-box"><b>🧪 وضع تجريبي</b> (البيانات على هذا الجهاز فقط)<br>طالبة: <code>11111</code> / <code>1111</code><br>معلمة: <code>teacher@demo.com</code> / <code>123456</code><br>
       إدارة: <code>admin@demo.com</code> / <code>123456</code><br><button class="btn sm ghost" data-reset>إعادة ضبط البيانات التجريبية</button></div>` : ''}
-    ${schools.length ? `<div class="sec-line">🤝 المدارس المشاركة</div><div class="schools">${schools.map(sc => `<div class="school-card"><span class="s-ic">${esc(sc.icon || '🏫')}</span><div><b>${esc(sc.name)}</b>${schoolInfo(sc)}</div></div>`).join('')}</div>` : ''}
+    ${schools.length ? `<div class="sec-line">🏫 مدارس Englo</div><div class="schools">${schools.map(sc => `<div class="school-card"><span class="s-ic">${esc(sc.icon || '🏫')}</span><div><b>${esc(sc.name)}</b>${schoolInfo(sc)}</div></div>`).join('')}</div>` : ''}
     <a class="small" href="#/help">❓ طريقة استخدام المنصة</a></div>`;
   $$('[data-tab] button', v).forEach(b => b.onclick = () => { $$('[data-tab] button', v).forEach(x => x.classList.toggle('on', x === b));
     $('[data-st]', v).classList.toggle('hidden', b.dataset.v !== 'st'); $('[data-tc]', v).classList.toggle('hidden', b.dataset.v !== 'tc'); });

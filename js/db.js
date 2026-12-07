@@ -282,7 +282,7 @@ async function createSupabaseDB() {
     },
     async logout() { await sb.auth.signOut(); me = null; },
 
-    async listSchools() { return ok(await sel('schools').order('name')); },
+    async listSchools() { return ok(await sel('schools').order('created_at')); },
     async addSchool(o) { if (typeof o === 'string') o = { name: o }; return ok(await sb.from('schools').insert(o).select().single()); },
     async updateSchool(id, patch) { return ok(await sb.from('schools').update(patch).eq('id', id).select().single()); },
     async deleteSchool(id) { ok(await sb.from('schools').delete().eq('id', id)); },
