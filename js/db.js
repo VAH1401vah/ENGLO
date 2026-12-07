@@ -70,7 +70,7 @@ function seed() {
     word_lists: [jobs, food], activities: [act], attempts: [],
     points_log: studs.map(s => ({ id: uuid(), student_id: s.p.id, school_id: school.id, points: s.p.points, reason: 'نقاط البداية', source: 'bonus', created_at: now() })),
     recordings: [], projects: [], likes: [], saved: [],
-    messages: [{ id: uuid(), school_id: school.id, from_id: teacher.id, to_id: null, class_id: c1.id, body: 'أهلاً بكن في English World 🌍 ابدأن بقائمة المهن!', created_at: now() }],
+    messages: [{ id: uuid(), school_id: school.id, from_id: teacher.id, to_id: null, class_id: c1.id, body: 'أهلاً بكن في Englo ✨ ابدأن بقائمة المهن!', created_at: now() }],
   };
 }
 

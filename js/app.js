@@ -48,7 +48,7 @@ function drawShell(active = '') {
   document.body.classList.toggle('logged', !!me);
   if (!me) { top.innerHTML = ''; nav.innerHTML = ''; return; }
   const lv = level(me.points);
-  top.innerHTML = `<a class="brand" href="#/home"><span>🌍</span><b>${esc(CONFIG.APP_NAME)}</b></a>
+  top.innerHTML = `<a class="brand" href="#/home"><span>✨</span><b>${esc(CONFIG.APP_NAME)}</b></a>
     <div class="top-mid muted small">${esc(state.school?.name || '')}${db.mode === 'demo' ? ' <span class="pill warn">تجريبي</span>' : ''}</div>
     <div class="row">${me.role === 'student' ? `<a class="pts-chip" href="#/progress">${lv.icon} ${me.points}</a>` : ''}
       ${me.role === 'admin' ? '<a class="btn-icon" href="#/admin" title="الإدارة">⚙️</a>' : ''}<button class="btn-icon" data-out title="خروج">🚪</button></div>`;
@@ -64,7 +64,7 @@ function drawShell(active = '') {
 // ========== تسجيل الدخول ==========
 async function viewLogin(v) {
   const qs = new URLSearchParams(location.search); const login = qs.get('login') || '';
-  v.innerHTML = `<div class="auth"><div class="auth-logo">🌍</div><h1 class="en">${esc(CONFIG.APP_NAME)}</h1><p class="slogan en">${esc(CONFIG.SLOGAN)}</p>
+  v.innerHTML = `<div class="auth"><div class="auth-logo">✨</div><h1 class="en">${esc(CONFIG.APP_NAME)}</h1><p class="slogan en">${esc(CONFIG.SLOGAN)}</p>
     <div class="seg" data-tab><button data-v="st" class="on">👧 طالبة</button><button data-v="tc">👩‍🏫 معلمة / إدارة</button></div>
     <form class="auth-form" data-st><label>رقم الدخول<input class="input big en" inputmode="numeric" autocomplete="username" name="login" value="${esc(login)}" required></label>
       <label>الرمز السري<input class="input big en" type="password" inputmode="numeric" autocomplete="current-password" name="code" required ${login ? 'autofocus' : ''}></label>

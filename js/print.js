@@ -45,7 +45,7 @@ export function printWorksheet(list, { school = '', sections = ['match', 'fill',
     }
     sec('ضعي دائرة حول الكلمة الشاذة — Odd one out', `<ol class="en" dir="ltr">${rows.map(r => `<li>${r.items.map(w => esc(w.en)).join(' &nbsp;&nbsp; ')}</li>`).join('')}</ol>`, rows.map((r, i) => `${i + 1}. ${esc(r.odd.en)}`).join('، '));
   }
-  const header = `<div class="ws-head"><div><b>${esc(school)}</b><br>ورقة عمل اللغة الإنجليزية</div><div class="ws-logo">🌍 ${esc(CONFIG.APP_NAME)}</div>
+  const header = `<div class="ws-head"><div><b>${esc(school)}</b><br>ورقة عمل اللغة الإنجليزية</div><div class="ws-logo">✨ ${esc(CONFIG.APP_NAME)}</div>
     <div>الاسم: ............................<br>الفصل: ..........  التاريخ: ..........</div></div><h2 class="ws-title">${esc(list.title)} ${list.unit ? '— ' + esc(list.unit) : ''}</h2>`;
   doPrint(`<div class="ws">${header}${parts.join('')}<p class="ws-foot en">${esc(CONFIG.SLOGAN)}</p></div>` +
     (answers ? `<div class="ws page-break"><h2>🔑 الإجابات — ${esc(list.title)}</h2>${keys.join('')}</div>` : ''));

@@ -55,7 +55,7 @@ export function beep(ok = true) {
 export function confetti() {
   const c = document.createElement('canvas'); c.className = 'confetti'; document.body.appendChild(c);
   const ctx = c.getContext('2d'); c.width = innerWidth; c.height = innerHeight;
-  const colors = ['#6c5ce7', '#fdcb6e', '#00b894', '#e84393', '#0984e3'];
+  const colors = ['#D9622B', '#fdcb6e', '#00b894', '#e84393', '#E8577A'];
   const ps = Array.from({ length: 120 }, () => ({ x: Math.random() * c.width, y: -20 - Math.random() * c.height * 0.5,
     r: 4 + Math.random() * 5, vy: 2 + Math.random() * 3, vx: -1 + Math.random() * 2, col: colors[Math.floor(Math.random() * colors.length)], a: Math.random() * 6 }));
   let f = 0;

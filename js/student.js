@@ -151,7 +151,7 @@ export async function viewBadges(v) {
     <h3 class="sec-title">🎓 شهادة المستوى</h3><button class="btn" data-lv>شهادة مستوى «${esc(lv.name)}» ${lv.icon}</button>`;
   $$('[data-b]', v).forEach(b => b.onclick = () => { const bd = BADGES.find(x => x.id === b.dataset.b);
     showCertificate({ name: me.full_name, title: `وسام «${bd.name}»`, line: bd.desc, school, icon: bd.icon }); });
-  $('[data-lv]', v).onclick = () => showCertificate({ name: me.full_name, title: `مستوى «${lv.name}»`, line: `لجمعها ${me.points} نقطة في منصة English World`, school, icon: lv.icon });
+  $('[data-lv]', v).onclick = () => showCertificate({ name: me.full_name, title: `مستوى «${lv.name}»`, line: `لجمعها ${me.points} نقطة في منصة Englo`, school, icon: lv.icon });
 }
 
 export async function viewProgress(v, { id } = {}) {
