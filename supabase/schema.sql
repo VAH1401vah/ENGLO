@@ -12,6 +12,11 @@ create table if not exists public.schools (
   name text not null,
   created_at timestamptz not null default now()
 );
+alter table public.schools add column if not exists region text;
+alter table public.schools add column if not exists coordinator text;   -- المنسّقة
+alter table public.schools add column if not exists principal text;     -- مديرة المدرسة
+alter table public.schools add column if not exists teachers text;      -- معلمات اللغة (نص يظهر في صفحة الترحيب)
+alter table public.schools add column if not exists icon text default '🏫';
 
 create table if not exists public.classes (
   id uuid primary key default gen_random_uuid(),
@@ -45,9 +50,12 @@ create table if not exists public.word_lists (
   title text not null,
   unit text,
   words jsonb not null default '[]',                           -- [{en, ar, sentence, category}]
+  extras jsonb not null default '{}',                          -- {riddles:[{clue,answer,hint}], questions:[{q,options,answer}]}
   created_by uuid references public.profiles on delete set null default auth.uid(),
   created_at timestamptz not null default now()
 );
+
+alter table public.word_lists add column if not exists extras jsonb not null default '{}';
 
 create table if not exists public.activities (
   id uuid primary key default gen_random_uuid(),
@@ -168,7 +176,9 @@ begin
   insert into public.profiles (id, role, full_name, school_id, class_id, login_no)
   values (
     new.id,
-    case when m->>'role' = 'student' then 'student' else 'pending' end,
+    case when m->>'role' = 'student' then 'student'
+         when not exists (select 1 from public.profiles where role = 'admin') then 'admin'  -- أول حساب = المديرة العامة
+         else 'pending' end,
     coalesce(m->>'full_name', ''),
     nullif(m->>'school_id', '')::uuid,
     case when m->>'role' = 'student' then nullif(m->>'class_id', '')::uuid end,
@@ -411,6 +421,12 @@ create policy likes_del on public.project_likes for delete to authenticated usin
 create policy saved_own on public.saved_words for all to authenticated
   using (student_id = auth.uid()) with check (student_id = auth.uid());
 
+-- ---------- صلاحيات الوصول للجداول (الحماية الفعلية عبر RLS أعلاه) ----------
+grant usage on schema public to anon, authenticated;
+grant select on public.schools to anon;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant execute on all functions in schema public to authenticated;
+
 -- ---------- تخزين الملفات (صوت وصور) ----------
 insert into storage.buckets (id, name, public, file_size_limit)
 values ('media', 'media', false, 10485760)
@@ -429,11 +445,6 @@ create policy "ew media delete" on storage.objects for delete to authenticated
   using (bucket_id = 'media' and (storage.foldername(name))[2] = auth.uid()::text);
 
 -- =====================================================================
---  بعد التشغيل: أنشئي مدرستك الأولى واجعلي حسابك مديرة عامة
---  (سجّلي أولاً كمعلمة من الموقع، ثم شغّلي هذين السطرين بعد تعديل البريد):
---
---  insert into public.schools (name) values ('متوسطة أم المؤمنين عائشة بنت أبي بكر');
---  update public.profiles set role = 'admin',
---         school_id = (select id from public.schools order by created_at limit 1)
---   where id = (select id from auth.users where email = 'your-email@example.com');
+--  بعد التشغيل: افتحي الموقع وسجّلي "حساب معلمة جديد" —
+--  أول حساب يُسجَّل يصبح تلقائياً المديرة العامة ✨
 -- =====================================================================

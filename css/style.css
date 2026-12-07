@@ -230,5 +230,21 @@ details.box summary{font-weight:700;cursor:pointer}
   .lcard{border:1.5px dashed #F0997B;padding:8px 4px;text-align:center;page-break-inside:avoid;font-size:12px}
   .lcard .qr{display:flex;justify-content:center;margin-bottom:4px}.lcard .qr img,.lcard .qr canvas{width:100px!important;height:100px!important}
   .lc-name{font-weight:800;font-size:13px}.lc-cls{color:#888;font-size:11px}.lc-row b{color:var(--p);font-size:14px;font-family:var(--en)}.lc-site{color:#999;font-size:9px}
-  #print-area.landscape{}
+  .ws-opts{display:flex;gap:24px;margin:2px 0 6px}.line.short{width:120px}
 }
+
+/* Englo additions */
+.timer{font-family:var(--en);font-weight:800;color:var(--p);background:var(--pl);padding:4px 12px;border-radius:99px;margin-inline-start:auto}
+.timer.low{background:var(--rl);color:var(--r);animation:pulse 1s infinite}
+.ai-btn{background:linear-gradient(135deg,var(--p),var(--b))}
+.ai-note{background:var(--yl);border-color:#f6dc9c}
+.big-drop{min-height:160px;margin:14px 0}.drop-ic{font-size:2.6rem}
+.ai-progress{display:flex;gap:12px;align-items:center;justify-content:center;padding:16px;color:var(--p);font-weight:700}.ai-progress .spin{width:28px;height:28px}
+.schools{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px;margin:14px 0;text-align:start}
+.school-card{background:#fff;border:2px solid var(--line);border-radius:18px;padding:14px;display:flex;gap:12px;align-items:flex-start}
+.school-card .s-ic{font-size:2rem;background:var(--pl);border-radius:14px;width:54px;height:54px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.school-card b{display:block;line-height:1.4}.school-card small{display:block;color:var(--mut);line-height:1.6}
+.sec-line{display:flex;align-items:center;gap:10px;color:var(--p);font-weight:800;margin:20px 0 4px}.sec-line::before,.sec-line::after{content:'';flex:1;height:2px;background:var(--line)}
+.school-banner{display:flex;gap:12px;align-items:center;background:#fff;border-radius:18px;padding:12px 14px;box-shadow:var(--sh);margin-bottom:12px;border-inline-start:5px solid var(--p)}
+.school-banner .s-ic{font-size:1.8rem}.school-banner b{display:block}.school-banner small{color:var(--mut);display:block;line-height:1.6}
+.icons{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}.ic-pick{border:2px solid var(--line);background:#fff;border-radius:12px;font-size:1.4rem;width:46px;height:46px}.ic-pick.on{border-color:var(--p);background:var(--pl)}

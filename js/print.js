@@ -45,6 +45,16 @@ export function printWorksheet(list, { school = '', sections = ['match', 'fill',
     }
     sec('ضعي دائرة حول الكلمة الشاذة — Odd one out', `<ol class="en" dir="ltr">${rows.map(r => `<li>${r.items.map(w => esc(w.en)).join(' &nbsp;&nbsp; ')}</li>`).join('')}</ol>`, rows.map((r, i) => `${i + 1}. ${esc(r.odd.en)}`).join('، '));
   }
+  const ex = list.extras || {};
+  if (sections.includes('riddles') && ex.riddles?.length) {
+    const rs = shuffle(ex.riddles).slice(0, 5);
+    sec('حلّي الألغاز — Riddles', `<ol class="en" dir="ltr">${rs.map(r => `<li>${esc(r.clue)} <span class="line short"></span></li>`).join('')}</ol>`, rs.map((r, i) => `${i + 1}. ${esc(r.answer)}`).join('، '));
+  }
+  if (sections.includes('questions') && ex.questions?.length) {
+    const qs = shuffle(ex.questions).slice(0, 6);
+    sec('اختاري الإجابة الصحيحة — Choose', `<ol class="en" dir="ltr">${qs.map(q => `<li>${esc(q.q)}<div class="ws-opts">${shuffle(q.options || []).map((o, k) => `<span>${LET[k]}) ${esc(o)}</span>`).join('')}</div></li>`).join('')}</ol>`,
+      qs.map((q, i) => `${i + 1}. ${esc(q.answer)}`).join('، '));
+  }
   const header = `<div class="ws-head"><div><b>${esc(school)}</b><br>ورقة عمل اللغة الإنجليزية</div><div class="ws-logo">✨ ${esc(CONFIG.APP_NAME)}</div>
     <div>الاسم: ............................<br>الفصل: ..........  التاريخ: ..........</div></div><h2 class="ws-title">${esc(list.title)} ${list.unit ? '— ' + esc(list.unit) : ''}</h2>`;
   doPrint(`<div class="ws">${header}${parts.join('')}<p class="ws-foot en">${esc(CONFIG.SLOGAN)}</p></div>` +

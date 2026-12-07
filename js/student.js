@@ -1,7 +1,7 @@
 // صفحات الطالبة
 import { db } from './db.js';
 import { $, $$, esc, toast, empty, fmtDate, modal } from './ui.js';
-import { state, go, level, BADGES, studentStats, showCertificate, recordModal, className, isStaff } from './core.js';
+import { state, go, level, BADGES, studentStats, showCertificate, recordModal, className, isStaff, schoolBanner } from './core.js';
 import { MODES, availableModes, generate, generateMixed, runQuiz } from './activities.js';
 import { speak, confetti } from './speech.js';
 
@@ -14,7 +14,7 @@ export async function viewStudentHome(v) {
   const lv = level(me.points);
   const doneActs = new Set(att.filter(a => a.activity_id).map(a => a.activity_id));
   const todo = acts.filter(a => !doneActs.has(a.id));
-  v.innerHTML = `
+  v.innerHTML = `${schoolBanner(state.school)}
     <section class="hero">
       <div class="hero-top"><div><div class="muted-l">مرحباً 👋</div><h2>${esc(me.full_name)}</h2><div class="muted-l">${esc(className(me.class_id))}</div></div>
         <div class="lv-badge"><span>${lv.icon}</span><small>${esc(lv.name)}</small></div></div>
@@ -52,7 +52,7 @@ export async function viewLists(v) {
 export async function viewList(v, { id }) {
   const [list, saved] = await Promise.all([db.getWordList(id), isStaff(state.me) ? [] : db.listSaved()]);
   if (!list) return v.innerHTML = empty('🤷', 'القائمة غير موجودة');
-  const savedSet = new Set(saved.map(s => s.en)); const modes = availableModes(list.words);
+  const savedSet = new Set(saved.map(s => s.en)); const modes = availableModes(list.words, list.extras);
   v.innerHTML = `<a class="back" href="#/lists">→ القوائم</a><h2 class="page-title">${esc(list.title)}</h2><p class="muted">${esc(list.unit || '')} • ${list.words.length} كلمة</p>
     <h3 class="sec-title">🎮 تدرّبي على هذه القائمة</h3>
     <div class="modes">${modes.map(m => `<a class="mode" href="#/play/${list.id}/${m}"><span>${MODES[m].icon}</span>${MODES[m].title}</a>`).join('')}</div>
@@ -75,9 +75,9 @@ export async function viewList(v, { id }) {
   });
 }
 
-async function playAndSave(v, { questions, list_id = null, activity_id = null, mode, title, back }) {
+async function playAndSave(v, { questions, list_id = null, activity_id = null, mode, title, back, timeLimit = 0 }) {
   v.classList.add('quiz-mode');
-  runQuiz(v, questions, {
+  runQuiz(v, questions, { timeLimit,
     onExit: () => { v.classList.remove('quiz-mode'); location.hash = back; },
     onFinish: async ({ score, total, details }) => {
       v.classList.remove('quiz-mode');
@@ -96,19 +96,20 @@ async function playAndSave(v, { questions, list_id = null, activity_id = null, m
 }
 
 export async function viewPlay(v, { list: listId, mode }) {
-  let words, title, list_id = listId;
+  let words, title, list_id = listId, extras = {};
   if (listId === 'saved') { words = (await db.listSaved()).map(s => ({ en: s.en, ar: s.ar })); title = 'كلماتي'; list_id = null; }
-  else { const l = await db.getWordList(listId); if (!l) return v.innerHTML = empty('🤷', 'القائمة غير موجودة'); words = l.words; title = l.title; }
-  const qs = generate(words, mode, 10);
+  else { const l = await db.getWordList(listId); if (!l) return v.innerHTML = empty('🤷', 'القائمة غير موجودة'); words = l.words; title = l.title; extras = l.extras || {}; }
+  const speed = mode === 'speed';
+  const qs = generate(words, mode, 10, extras);
   if (!qs.length) return v.innerHTML = empty('🧩', 'هذه القائمة لا تكفي لهذا النوع من الأنشطة');
-  playAndSave(v, { questions: qs, list_id, mode, title: `${MODES[mode]?.title} — ${title}`, back: listId === 'saved' ? '#/mywords' : `#/list/${listId}` });
+  playAndSave(v, { questions: qs, list_id, mode, title: `${MODES[mode]?.title} — ${title}`, back: listId === 'saved' ? '#/mywords' : `#/list/${listId}`, timeLimit: speed ? 60 : 0 });
 }
 
 export async function viewActivity(v, { id }) {
   const a = await db.getActivity(id); if (!a) return v.innerHTML = empty('🤷', 'المهمة غير موجودة');
   const list = await db.getWordList(a.list_id); if (!list) return v.innerHTML = empty('🤷', 'قائمة الكلمات محذوفة');
   const prev = isStaff(state.me) ? [] : await db.listAttempts({ student_id: state.me.id, activity_id: id });
-  const start = () => playAndSave(v, { questions: generateMixed(list.words, a.types, a.question_count), list_id: list.id, activity_id: a.id, mode: a.kind, title: a.title, back: isStaff(state.me) ? '#/t/activities' : '#/home' });
+  const start = () => playAndSave(v, { questions: generateMixed(list.words, a.types, a.question_count, list.extras), list_id: list.id, activity_id: a.id, mode: a.kind, title: a.title, back: isStaff(state.me) ? '#/t/activities' : '#/home' });
   v.innerHTML = `<a class="back" href="#/home">→ الرئيسية</a><div class="intro-card"><div class="big-ic">${a.kind === 'test' ? '📝' : '✏️'}</div><h2>${esc(a.title)}</h2>
     <p class="muted">${a.kind === 'test' ? 'اختبار — محاولة واحدة فقط' : 'ورقة عمل تفاعلية — يمكنك الإعادة'} • ${a.question_count} سؤال • ${esc(list.title)}</p>
     <div class="modes small-modes">${a.types.map(t => `<span class="mode-chip">${MODES[t]?.icon} ${MODES[t]?.title}</span>`).join('')}</div>
@@ -123,10 +124,10 @@ export async function viewGames(v) {
   v.innerHTML = `<h2 class="page-title">🎮 الألعاب</h2><label class="lbl">اختاري القائمة</label>
     <select class="input" data-list>${lists.map(l => `<option value="${l.id}">${esc(l.title)}</option>`).join('')}</select><div class="games"></div>`;
   const draw = () => {
-    const l = lists.find(x => x.id === $('[data-list]', v).value); const ok = availableModes(l.words);
+    const l = lists.find(x => x.id === $('[data-list]', v).value); const ok = availableModes(l.words, l.extras);
     $('.games', v).innerHTML = Object.entries(MODES).map(([k, m]) => ok.includes(k)
       ? `<a class="game" href="#/play/${l.id}/${k}"><span>${m.icon}</span><b>${m.title}</b><small>${m.desc}</small></a>`
-      : `<div class="game off"><span>${m.icon}</span><b>${m.title}</b><small>تحتاج القائمة ${k === 'classify' || k === 'odd' ? 'تصنيفات للكلمات' : k === 'sentence' ? 'جملاً' : 'كلمات أكثر'}</small></div>`).join('');
+      : `<div class="game off"><span>${m.icon}</span><b>${m.title}</b><small>تحتاج القائمة ${k === 'classify' || k === 'odd' ? 'تصنيفات للكلمات' : k === 'sentence' ? 'جملاً' : k === 'riddle' ? 'ألغازاً' : k === 'quiz' ? 'أسئلة' : 'كلمات أكثر'}</small></div>`).join('');
   };
   $('[data-list]', v).onchange = draw; draw();
 }

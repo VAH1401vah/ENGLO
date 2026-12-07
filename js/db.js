@@ -34,14 +34,14 @@ function loadScript(src) {
 //  الوضع التجريبي (localStorage)
 // =============================================================
 function seed() {
-  const school = { id: uuid(), name: 'متوسطة أم المؤمنين عائشة بنت أبي بكر', created_at: now() };
+  const school = { id: uuid(), name: 'مدرسة تجريبية', region: 'تجربة', coordinator: 'منسّقة تجريبية', principal: 'مديرة تجريبية', icon: '🌟', created_at: now() };
   const c1 = { id: uuid(), school_id: school.id, name: '١/١', grade: 'الأول المتوسط', created_at: now() };
   const c2 = { id: uuid(), school_id: school.id, name: '٢/١', grade: 'الثاني المتوسط', created_at: now() };
   const admin = { id: uuid(), role: 'admin', full_name: 'المديرة العامة', school_id: school.id, class_id: null, points: 0, created_at: now() };
-  const teacher = { id: uuid(), role: 'teacher', full_name: 'أ. سمر', school_id: school.id, class_id: null, points: 0, created_at: now() };
+  const teacher = { id: uuid(), role: 'teacher', full_name: 'معلمة تجريبية', school_id: school.id, class_id: null, points: 0, created_at: now() };
   const studs = [
-    ['سارة أحمد', '11111', '1111', c1, 120], ['نورة خالد', '22222', '2222', c1, 85],
-    ['ريم محمد', '33333', '3333', c1, 40], ['لمى عبدالله', '44444', '4444', c2, 60],
+    ['طالبة تجريبية ١', '11111', '1111', c1, 120], ['طالبة تجريبية ٢', '22222', '2222', c1, 85],
+    ['طالبة تجريبية ٣', '33333', '3333', c1, 40], ['طالبة تجريبية ٤', '44444', '4444', c2, 60],
   ].map(([n, l, c, cl, pts]) => ({ p: { id: uuid(), role: 'student', full_name: n, school_id: school.id, class_id: cl.id, login_no: l, points: pts, created_at: now() }, l, c }));
   const L = (title, unit, lines) => ({
     id: uuid(), school_id: school.id, class_id: null, title, unit, created_by: teacher.id, created_at: now(),
@@ -70,12 +70,12 @@ function seed() {
     word_lists: [jobs, food], activities: [act], attempts: [],
     points_log: studs.map(s => ({ id: uuid(), student_id: s.p.id, school_id: school.id, points: s.p.points, reason: 'نقاط البداية', source: 'bonus', created_at: now() })),
     recordings: [], projects: [], likes: [], saved: [],
-    messages: [{ id: uuid(), school_id: school.id, from_id: teacher.id, to_id: null, class_id: c1.id, body: 'أهلاً بكن في Englo ✨ ابدأن بقائمة المهن!', created_at: now() }],
+    messages: [{ id: uuid(), school_id: school.id, from_id: teacher.id, to_id: null, class_id: c1.id, body: 'أهلاً بكن في Englo ✨ هذه رسالة تجريبية', created_at: now() }],
   };
 }
 
 function createLocalDB() {
-  const KEY = 'ew_demo_v1';
+  const KEY = 'englo_demo_v2';
   let S; try { S = JSON.parse(localStorage.getItem(KEY)); } catch { S = null; }
   if (!S) S = seed();
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { throw new Error('مساحة الوضع التجريبي ممتلئة'); } };
@@ -117,7 +117,8 @@ function createLocalDB() {
     async logout() { S.session = null; save(); },
 
     async listSchools() { return [...S.schools]; },
-    async addSchool(name) { const s = { id: uuid(), name, created_at: now() }; S.schools.push(s); save(); return s; },
+    async addSchool(o) { if (typeof o === 'string') o = { name: o }; const s = { id: uuid(), icon: '🏫', ...o, created_at: now() }; S.schools.push(s); save(); return s; },
+    async updateSchool(id, patch) { const s = S.schools.find(x => x.id === id); Object.assign(s, patch); save(); return s; },
     async deleteSchool(id) { S.schools = S.schools.filter(s => s.id !== id); S.classes = S.classes.filter(c => c.school_id !== id); save(); },
     async listClasses(school_id) { return S.classes.filter(c => !school_id || c.school_id === school_id).sort((a, b) => a.name.localeCompare(b.name, 'ar')); },
     async addClass(o) { const c = { id: uuid(), ...o, created_at: now() }; S.classes.push(c); save(); return c; },
@@ -222,6 +223,7 @@ function createLocalDB() {
     async listSaved() { const m = need(); return S.saved.filter(s => s.student_id === m.id).sort(byDate); },
     async saveWord({ en, ar }) { const m = need(); if (!S.saved.some(s => s.student_id === m.id && s.en === en)) S.saved.push({ student_id: m.id, en, ar, created_at: now() }); save(); },
     async removeSaved(en) { const m = need(); S.saved = S.saved.filter(s => !(s.student_id === m.id && s.en === en)); save(); },
+    async aiGenerate() { throw new Error('الذكاء الاصطناعي يعمل بعد ربط قاعدة البيانات (Supabase)'); },
   };
 }
 
@@ -281,7 +283,8 @@ async function createSupabaseDB() {
     async logout() { await sb.auth.signOut(); me = null; },
 
     async listSchools() { return ok(await sel('schools').order('name')); },
-    async addSchool(name) { return ok(await sb.from('schools').insert({ name }).select().single()); },
+    async addSchool(o) { if (typeof o === 'string') o = { name: o }; return ok(await sb.from('schools').insert(o).select().single()); },
+    async updateSchool(id, patch) { return ok(await sb.from('schools').update(patch).eq('id', id).select().single()); },
     async deleteSchool(id) { ok(await sb.from('schools').delete().eq('id', id)); },
     async listClasses(school_id) { let q = sel('classes').order('name'); if (school_id) q = q.eq('school_id', school_id); return ok(await q); },
     async addClass(o) { return ok(await sb.from('classes').insert(o).select().single()); },
@@ -396,5 +399,27 @@ async function createSupabaseDB() {
     async listSaved() { return ok(await sel('saved_words').eq('student_id', need().id).order('created_at', { ascending: false })); },
     async saveWord({ en, ar }) { ok(await sb.from('saved_words').upsert({ en, ar, student_id: need().id })); },
     async removeSaved(en) { ok(await sb.from('saved_words').delete().eq('student_id', need().id).eq('en', en)); },
+
+    // الذكاء الاصطناعي: يرسل الملف لدالة Netlify (/api/ai) ويستقبل الرد تدريجياً
+    async aiGenerate({ file = null, text = '', level = '', wants = [] }, onProgress = () => {}) {
+      const { data: { session } } = await sb.auth.getSession(); if (!session) throw new Error('سجّلي الدخول أولاً');
+      let payload = { text, level, wants };
+      if (file) payload.file = { type: file.type, data: (await blobToDataURL(file)).split(',')[1] };
+      const res = await fetch('/api/ai', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + session.access_token }, body: JSON.stringify(payload) });
+      if (!res.ok) { let m = 'تعذّر الاتصال بالذكاء الاصطناعي'; try { m = (await res.json()).error || m; } catch { /* */ } throw new Error(m); }
+      const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = '', out = '';
+      for (;;) {
+        const { value, done } = await reader.read(); if (done) break;
+        buf += dec.decode(value, { stream: true }); const lines = buf.split('\n'); buf = lines.pop();
+        for (const ln of lines) {
+          if (!ln.startsWith('data:')) continue;
+          let ev; try { ev = JSON.parse(ln.slice(5)); } catch { continue; }
+          if (ev.type === 'content_block_delta' && ev.delta?.text) { out += ev.delta.text; onProgress(out.length); }
+          if (ev.type === 'error') throw new Error(ev.error?.message || 'خطأ من الذكاء الاصطناعي');
+        }
+      }
+      const j = out.slice(out.indexOf('{'), out.lastIndexOf('}') + 1);
+      try { return JSON.parse(j); } catch { throw new Error('لم أفهم رد الذكاء الاصطناعي، أعيدي المحاولة'); }
+    },
   };
 }

@@ -4,8 +4,8 @@
 //  إذا بقيت فارغة تعمل المنصة بـ "الوضع التجريبي" على الجهاز فقط.
 // ================================================================
 export const CONFIG = {
-  SUPABASE_URL: '',        // مثال: 'https://abcdxyz.supabase.co'
-  SUPABASE_ANON_KEY: '',   // المفتاح العام anon / publishable
+  SUPABASE_URL: 'https://wxjewmjdpxfonfscnrgp.supabase.co',
+  SUPABASE_ANON_KEY: 'sb_publishable_SAshFylKpF0AvJwZIbGI4A_lYgproOr',   // مفتاح عام (آمن)
   APP_NAME: 'Englo',
   SLOGAN: 'Learn & Glow',
   // نطاق وهمي لحسابات الطالبات (لا يُرسل له بريد)

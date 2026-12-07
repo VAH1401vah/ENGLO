@@ -2,7 +2,7 @@
 import { initDB, db } from './db.js';
 import { CONFIG } from './config.js';
 import { $, $$, esc, toast, spinner, empty } from './ui.js';
-import { state, isStaff, go, level } from './core.js';
+import { state, isStaff, go, level, schoolInfo } from './core.js';
 import * as S from './student.js';
 import * as T from './teacher.js';
 import * as X from './social.js';
@@ -14,7 +14,7 @@ const routes = {
   'games': S.viewGames, 'mywords': S.viewMyWords, 'badges': S.viewBadges, 'progress': S.viewProgress, 'progress/:id': S.viewProgress,
   'rank': X.viewRank, 'messages': X.viewMessages, 'messages/:with': X.viewMessages, 'projects': X.viewProjects,
   't/class/:id': T.viewClass, 't/lists': T.viewTLists, 't/list/:id': T.viewTListEdit, 't/activities': T.viewTActivities,
-  't/recordings': T.viewTRecordings, 'admin': T.viewAdmin,
+  't/recordings': T.viewTRecordings, 't/ai': T.viewTAI, 'admin': T.viewAdmin,
 };
 const PUBLIC = ['login', 'signup', 'help'];
 const STAFF_ONLY = /^(t\/|admin)/;
@@ -64,6 +64,7 @@ function drawShell(active = '') {
 // ========== تسجيل الدخول ==========
 async function viewLogin(v) {
   const qs = new URLSearchParams(location.search); const login = qs.get('login') || '';
+  let schools = []; try { schools = await db.listSchools(); } catch { /* */ }
   v.innerHTML = `<div class="auth"><div class="auth-logo">✨</div><h1 class="en">${esc(CONFIG.APP_NAME)}</h1><p class="slogan en">${esc(CONFIG.SLOGAN)}</p>
     <div class="seg" data-tab><button data-v="st" class="on">👧 طالبة</button><button data-v="tc">👩‍🏫 معلمة / إدارة</button></div>
     <form class="auth-form" data-st><label>رقم الدخول<input class="input big en" inputmode="numeric" autocomplete="username" name="login" value="${esc(login)}" required></label>
@@ -74,6 +75,7 @@ async function viewLogin(v) {
       <button class="btn big">دخول</button><p class="small">معلمة جديدة؟ <a href="#/signup">أنشئي حساباً</a></p></form>
     ${db.mode === 'demo' ? `<div class="demo-box"><b>🧪 وضع تجريبي</b> (البيانات على هذا الجهاز فقط)<br>طالبة: <code>11111</code> / <code>1111</code><br>معلمة: <code>teacher@demo.com</code> / <code>123456</code><br>
       إدارة: <code>admin@demo.com</code> / <code>123456</code><br><button class="btn sm ghost" data-reset>إعادة ضبط البيانات التجريبية</button></div>` : ''}
+    ${schools.length ? `<div class="sec-line">🤝 المدارس المشاركة</div><div class="schools">${schools.map(sc => `<div class="school-card"><span class="s-ic">${esc(sc.icon || '🏫')}</span><div><b>${esc(sc.name)}</b>${schoolInfo(sc)}</div></div>`).join('')}</div>` : ''}
     <a class="small" href="#/help">❓ طريقة استخدام المنصة</a></div>`;
   $$('[data-tab] button', v).forEach(b => b.onclick = () => { $$('[data-tab] button', v).forEach(x => x.classList.toggle('on', x === b));
     $('[data-st]', v).classList.toggle('hidden', b.dataset.v !== 'st'); $('[data-tc]', v).classList.toggle('hidden', b.dataset.v !== 'tc'); });
@@ -86,9 +88,9 @@ async function viewLogin(v) {
 
 async function viewSignup(v) {
   const schools = await db.listSchools();
-  v.innerHTML = `<div class="auth"><div class="auth-logo">👩‍🏫</div><h2>تسجيل معلمة جديدة</h2><p class="muted small">بعد التسجيل تراجع المديرة العامة طلبك وتفعّل حسابك</p>
+  v.innerHTML = `<div class="auth"><div class="auth-logo">👩‍🏫</div><h2>${schools.length ? 'تسجيل معلمة جديدة' : 'إنشاء حساب المديرة العامة'}</h2><p class="muted small">بعد التسجيل تراجع المديرة العامة طلبك وتفعّل حسابك</p>
     <form class="auth-form"><label>الاسم<input class="input" name="full_name" required placeholder="أ. سمر"></label>
-      <label>المدرسة<select class="input" name="school_id" required>${schools.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></label>
+      ${schools.length ? `<label>المدرسة<select class="input" name="school_id" required>${schools.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></label>` : '<p class="box ai-note small">✨ أنتِ أول من يسجّل — سيصبح حسابك <b>المديرة العامة</b> وتضيفين المدارس بعدها.</p>'}
       <label>البريد الإلكتروني<input class="input en" type="email" name="email" required></label>
       <label>كلمة المرور (٦ أحرف على الأقل)<input class="input en" type="password" name="password" minlength="6" required></label>
       <button class="btn big">إنشاء الحساب</button><a class="small" href="#/login">← رجوع لتسجيل الدخول</a></form></div>`;
@@ -120,6 +122,7 @@ async function afterLogin(initial = false) {
   state.school = state.schools.find(s => s.id === state.schoolId) || null;
   state.classes = state.schoolId && state.me.role !== 'pending' ? await db.listClasses(state.schoolId) : [];
   if (location.search.includes('login=')) history.replaceState(null, '', location.pathname + '#/home');
+  if (state.me.role === 'admin' && !state.schoolId) { if (location.hash === '#/admin') return render(); return go('admin'); }
   if (initial && location.hash && location.hash !== '#/login') return render();
   if (location.hash === '#/home') render(); else go('home');
 }

@@ -112,3 +112,11 @@ export function recordModal({ title, word, onSend }) {
   };
   return m;
 }
+
+// بطاقة / بانر المدرسة (الاسم + المنطقة + المنسّقة + المديرة)
+export function schoolInfo(sc) {
+  if (!sc) return '';
+  return [sc.region && `📍 ${esc(sc.region)}`, sc.coordinator && `المنسّقة: ${esc(sc.coordinator)}`, sc.principal && `مديرة المدرسة: ${esc(sc.principal)}`,
+    sc.teachers && `المعلمات: ${esc(sc.teachers)}`].filter(Boolean).map(x => `<small>${x}</small>`).join('');
+}
+export const schoolBanner = (sc) => sc ? `<div class="school-banner"><span class="s-ic">${esc(sc.icon || '🏫')}</span><div><b>${esc(sc.name)}</b>${schoolInfo(sc)}</div></div>` : '';

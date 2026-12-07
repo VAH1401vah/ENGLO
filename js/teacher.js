@@ -1,7 +1,7 @@
 // صفحات المعلمة والإدارة
 import { db } from './db.js';
 import { $, $$, esc, toast, empty, fmtDate, modal, confirmBox, promptBox, hydrateMedia, downloadText } from './ui.js';
-import { state, go, className, level, studentStats, showCertificate } from './core.js';
+import { state, go, className, level, studentStats, showCertificate, schoolBanner } from './core.js';
 import { MODES, availableModes, parseWords, wordsToText } from './activities.js';
 import { printWorksheet, printLoginCards } from './print.js';
 import { speak } from './speech.js';
@@ -13,7 +13,8 @@ export async function viewTeacherHome(v) {
   const [studs, recs, lists, acts] = await Promise.all([db.listProfiles({ school_id: sid, role: 'student' }), db.listRecordings({ school_id: sid }),
     db.listWordLists({ school_id: sid }), db.listActivities({ school_id: sid })]);
   const pending = recs.filter(r => !r.stars).length;
-  v.innerHTML = `<h2 class="page-title">👩‍🏫 أهلاً ${esc(state.me.full_name)}</h2><p class="muted">${esc(state.school?.name || '')}</p>
+  if (!state.schoolId) return v.innerHTML = `<h2 class="page-title">👋 أهلاً ${esc(state.me.full_name)}</h2>${empty('🏫', 'ابدئي بإضافة مدرستك الأولى')}<div class="row center"><a class="btn big" href="#/admin">⚙️ إضافة مدرسة</a></div>`;
+  v.innerHTML = `<h2 class="page-title">👩‍🏫 أهلاً ${esc(state.me.full_name)}</h2>${schoolBanner(state.school)}
     <div class="stats">${[['👧', studs.length, 'طالبة', ''], ['🏫', state.classes.length, 'فصل', ''], ['📚', lists.length, 'قائمة', 't/lists'], ['📝', acts.length, 'مهمة', 't/activities'], ['🎙️', pending, 'تسجيل ينتظر', 't/recordings']]
       .map(([i, n, t, h]) => `<a class="stat ${h === 't/recordings' && n ? 'alert' : ''}" ${h ? `href="#/${h}"` : ''}><span>${i}</span><b>${n}</b><small>${t}</small></a>`).join('')}</div>
     <div class="row between"><h3 class="sec-title">🏫 الفصول</h3><button class="btn" data-add>＋ فصل</button></div>
@@ -79,17 +80,18 @@ async function studentModal(s, refresh) {
 // ============== قوائم الكلمات ==============
 export async function viewTLists(v) {
   const lists = await db.listWordLists({ school_id: state.schoolId });
-  v.innerHTML = `<div class="row between"><h2 class="page-title">📚 قوائم الكلمات</h2><a class="btn" href="#/t/list/new">＋ قائمة جديدة</a></div>
+  v.innerHTML = `<div class="row between"><h2 class="page-title">📚 قوائم الكلمات</h2><div class="row"><a class="btn ai-btn" href="#/t/ai">🤖 من ملف PDF</a><a class="btn ghost" href="#/t/list/new">＋ قائمة يدوية</a></div></div>
     <div class="table-wrap"><table class="tbl"><tr><th>القائمة</th><th>الوحدة</th><th>الفصل</th><th>الكلمات</th><th>الأنشطة المتاحة</th><th></th></tr>
     ${lists.map(l => `<tr><td><b>${esc(l.title)}</b></td><td>${esc(l.unit || '')}</td><td>${l.class_id ? esc(className(l.class_id)) : 'كل الفصول'}</td><td>${l.words.length}</td>
-      <td>${availableModes(l.words).map(m => MODES[m].icon).join(' ')}</td>
+      <td>${availableModes(l.words, l.extras).map(m => MODES[m].icon).join(' ')}</td>
       <td class="nowrap"><a class="btn sm ghost" href="#/t/list/${l.id}">✏️</a><a class="btn sm ghost" href="#/list/${l.id}">👁️</a><button class="btn sm ghost" data-ws="${l.id}">🖨️ ورقة عمل</button></td></tr>`).join('')}</table></div>
     ${lists.length ? '' : empty('📚', 'أنشئي أول قائمة كلمات')}`;
   $$('[data-ws]', v).forEach(b => b.onclick = () => worksheetDialog(lists.find(l => l.id === b.dataset.ws)));
 }
 
 function worksheetDialog(list) {
-  const secs = [['match', 'توصيل'], ['fill', 'أكملي الفراغ'], ['translate', 'ترجمة'], ['classify', 'تصنيف'], ['odd', 'الكلمة الشاذة']];
+  const secs = [['match', 'توصيل'], ['fill', 'أكملي الفراغ'], ['translate', 'ترجمة'], ['classify', 'تصنيف'], ['odd', 'الكلمة الشاذة'],
+    ...(list.extras?.riddles?.length ? [['riddles', 'ألغاز']] : []), ...(list.extras?.questions?.length ? [['questions', 'أسئلة اختيار']] : [])];
   const m = modal(`<h3>🖨️ ورقة عمل: ${esc(list.title)}</h3><p class="muted small">تُولَّد الأسئلة عشوائياً — كل طباعة تعطي ورقة مختلفة</p>
     ${secs.map(([k, t]) => `<label class="check"><input type="checkbox" value="${k}" checked> ${t}</label>`).join('')}
     <label class="check"><input type="checkbox" data-ans checked> إضافة صفحة الإجابات</label><button class="btn big" data-go>طباعة / حفظ PDF</button>`);
@@ -97,28 +99,73 @@ function worksheetDialog(list) {
     m.close(); printWorksheet(list, { school: state.school?.name, sections, answers: $('[data-ans]', m.el).checked }); };
 }
 
-export async function viewTListEdit(v, { id }) {
-  const l = id === 'new' ? { title: '', unit: '', class_id: null, words: [] } : await db.getWordList(id);
+const riddlesToText = (rs = []) => rs.map(r => [r.clue, r.answer, r.hint].filter(x => x != null && x !== '').join(' | ')).join('\n');
+const questionsToText = (qs = []) => qs.map(q => [q.q, q.answer, ...(q.options || []).filter(o => o !== q.answer)].join(' | ')).join('\n');
+const parseRiddles = t => t.split('\n').map(l => l.split('|').map(x => x.trim())).filter(p => p[0] && p[1]).map(([clue, answer, hint = '']) => ({ clue, answer, hint }));
+const parseQuestions = t => t.split('\n').map(l => l.split('|').map(x => x.trim()).filter(Boolean)).filter(p => p.length >= 3).map(([q, answer, ...wrong]) => ({ q, answer, options: [answer, ...wrong] }));
+
+// draft: قائمة جاهزة من الذكاء الاصطناعي لم تُحفظ بعد
+export async function viewTListEdit(v, { id }, draft = null) {
+  const l = draft || (id === 'new' ? { title: '', unit: '', class_id: null, words: [], extras: {} } : await db.getWordList(id));
   if (!l) return v.innerHTML = empty('🤷', 'غير موجودة');
-  v.innerHTML = `<a class="back" href="#/t/lists">→ القوائم</a><h2 class="page-title">${id === 'new' ? '＋ قائمة جديدة' : '✏️ تعديل القائمة'}</h2>
+  const isNew = !l.id; const ex = l.extras || {};
+  v.innerHTML = `<a class="back" href="#/t/lists">→ القوائم</a><h2 class="page-title">${draft ? '🤖 راجعي ما أنشأه الذكاء الاصطناعي' : isNew ? '＋ قائمة جديدة' : '✏️ تعديل القائمة'}</h2>
+    ${draft ? '<p class="box ai-note">✨ هذه نتيجة الذكاء الاصطناعي — راجعيها وعدّلي ما تريدين ثم احفظي. يمكن أن يخطئ أحياناً.</p>' : ''}
     <div class="form-grid"><label>العنوان<input class="input" data-title value="${esc(l.title)}" placeholder="Jobs — المهن"></label>
     <label>الوحدة / الدرس<input class="input" data-unit value="${esc(l.unit || '')}" placeholder="Unit 1"></label>
     <label>لمن؟<select class="input" data-cls><option value="">كل فصول المدرسة</option>${state.classes.map(c => `<option value="${c.id}" ${c.id === l.class_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label></div>
-    <div class="box"><b>الكلمات</b> — كل كلمة في سطر بهذا الشكل:<div class="code en" dir="ltr">word | المعنى | A sentence with the word. | Category</div>
-      <p class="muted small">الجملة والتصنيف اختياريان: الجملة تفعّل نشاط «كلمة في جملة»، والتصنيف (مثل Fruits / Vegetables) يفعّل «التصنيف» و«الكلمة الشاذة». يمكنك النسخ من Excel مباشرة (أعمدة متجاورة).</p>
-      <textarea class="input en" dir="ltr" rows="14" data-words placeholder="apple | تفاحة | I eat an apple every day. | Fruits">${esc(wordsToText(l.words))}</textarea>
-      <div class="preview-modes muted small"></div></div>
-    <div class="row"><button class="btn big" data-save>💾 حفظ</button>${id !== 'new' ? '<button class="btn ghost danger-t" data-del>🗑️ حذف القائمة</button>' : ''}</div>`;
-  const ta = $('[data-words]', v); const pv = $('.preview-modes', v);
-  const upd = () => { const w = parseWords(ta.value); pv.innerHTML = `${w.length} كلمة • الأنشطة المتاحة: ${availableModes(w).map(m => MODES[m].icon + ' ' + MODES[m].title).join('، ') || '—'}`; };
-  ta.oninput = upd; upd();
-  $('[data-save]', v).onclick = async () => {
-    const words = parseWords(ta.value); const title = $('[data-title]', v).value.trim();
+    <div class="box"><b>📖 الكلمات</b> — كل كلمة في سطر:<div class="code en" dir="ltr">word | المعنى | A sentence with the word. | Category</div>
+      <p class="muted small">الجملة والتصنيف اختياريان: الجملة تفعّل «كلمة في جملة»، والتصنيف (مثل Fruits / Vegetables) يفعّل «التصنيف» و«الكلمة الشاذة». يمكن النسخ من Excel مباشرة.</p>
+      <textarea class="input en" dir="ltr" rows="12" data-words placeholder="apple | تفاحة | I eat an apple every day. | Fruits">${esc(wordsToText(l.words))}</textarea></div>
+    <details class="box" ${ex.riddles?.length ? 'open' : ''}><summary>🧠 الألغاز (اختياري) — ${ex.riddles?.length || 0}</summary>
+      <div class="code en" dir="ltr">riddle clue | answer | تلميح بالعربي</div>
+      <textarea class="input en" dir="ltr" rows="6" data-riddles placeholder="I am yellow and monkeys love me. | banana | فاكهة">${esc(riddlesToText(ex.riddles))}</textarea></details>
+    <details class="box" ${ex.questions?.length ? 'open' : ''}><summary>❓ أسئلة اختيار (اختياري) — ${ex.questions?.length || 0}</summary>
+      <div class="code en" dir="ltr">question | correct answer | wrong 1 | wrong 2 | wrong 3</div>
+      <textarea class="input en" dir="ltr" rows="6" data-questions placeholder="She ___ to school every day. | goes | go | going | gone">${esc(questionsToText(ex.questions))}</textarea></details>
+    <div class="preview-modes muted small"></div>
+    <div class="row"><button class="btn big" data-save>💾 حفظ</button>${!isNew ? '<button class="btn ghost danger-t" data-del>🗑️ حذف القائمة</button>' : ''}</div>`;
+  const ta = $('[data-words]', v), tr = $('[data-riddles]', v), tq = $('[data-questions]', v), pv = $('.preview-modes', v);
+  const read = () => ({ words: parseWords(ta.value), extras: { riddles: parseRiddles(tr.value), questions: parseQuestions(tq.value) } });
+  const upd = () => { const r = read(); pv.innerHTML = `${r.words.length} كلمة • ${r.extras.riddles.length} لغز • ${r.extras.questions.length} سؤال<br>الأنشطة المتاحة: ${availableModes(r.words, r.extras).map(m => MODES[m].icon + ' ' + MODES[m].title).join('، ') || '—'}`; };
+  [ta, tr, tq].forEach(x => x.oninput = upd); upd();
+  $('[data-save]', v).onclick = async (e) => {
+    const { words, extras } = read(); const title = $('[data-title]', v).value.trim();
     if (!title) return toast('اكتبي عنوان القائمة', 'err'); if (words.length < 2) return toast('أضيفي كلمتين على الأقل', 'err');
-    const obj = { ...(id === 'new' ? {} : { id }), school_id: state.schoolId, title, unit: $('[data-unit]', v).value.trim() || null, class_id: $('[data-cls]', v).value || null, words };
-    try { await db.saveWordList(obj); toast('تم الحفظ ✅', 'ok'); go('t/lists'); } catch (e) { toast(e.message, 'err'); }
+    const obj = { ...(isNew ? {} : { id: l.id }), school_id: state.schoolId, title, unit: $('[data-unit]', v).value.trim() || null, class_id: $('[data-cls]', v).value || null, words, extras };
+    e.target.disabled = true;
+    try { await db.saveWordList(obj); toast('تم الحفظ ✅ الألعاب جاهزة للطالبات', 'ok'); go('t/lists'); } catch (er) { toast(er.message, 'err'); e.target.disabled = false; }
   };
-  const d = $('[data-del]', v); if (d) d.onclick = async () => { if (!await confirmBox('حذف القائمة والمهام المرتبطة بها؟', 'حذف')) return; await db.deleteWordList(id); go('t/lists'); };
+  const d = $('[data-del]', v); if (d) d.onclick = async () => { if (!await confirmBox('حذف القائمة والمهام المرتبطة بها؟', 'حذف')) return; await db.deleteWordList(l.id); go('t/lists'); };
+}
+
+// ============== الذكاء الاصطناعي: من ملف إلى ألعاب ==============
+export async function viewTAI(v) {
+  v.innerHTML = `<a class="back" href="#/t/lists">→ القوائم</a><h2 class="page-title">🤖 حوّلي ملفك إلى ألعاب</h2>
+    <p class="muted">ارفعي ورقة عمل أو اختباراً أو صفحة من الكتاب، وسيستخرج الذكاء الاصطناعي الكلمات ومعانيها وجملاً وتصنيفات، ويصنع ألغازاً وأسئلة. بعدها تتولّد كل الألعاب تلقائياً.</p>
+    <label class="drop big-drop"><input type="file" accept="application/pdf,image/*" hidden data-file><span class="drop-ic">📄</span><span data-fname>اختاري ملف PDF أو صورة (حتى 4 ميجا)</span></label>
+    <details class="box"><summary>أو الصقي نصاً بدلاً من الملف</summary><textarea class="input en" dir="ltr" rows="6" data-text placeholder="Paste the lesson text or word list here..."></textarea></details>
+    <div class="form-grid"><label>المرحلة<select class="input" data-level><option>Grade 7 (1st intermediate)</option><option>Grade 8 (2nd intermediate)</option><option>Grade 9 (3rd intermediate)</option><option>Elementary</option><option>Secondary</option></select></label></div>
+    <label class="check"><input type="checkbox" value="riddles" checked> 🧠 اصنع ألغازاً</label>
+    <label class="check"><input type="checkbox" value="questions" checked> ❓ اصنع أسئلة اختيار ومسابقة</label>
+    <button class="btn big" data-go>✨ حوّليه الآن</button><div class="ai-progress hidden"><div class="spin"></div><span>جارٍ قراءة الملف وصنع الأنشطة…</span></div>`;
+  let file = null;
+  $('[data-file]', v).onchange = (e) => { file = e.target.files[0] || null;
+    if (file && file.size > 4 * 1024 * 1024) { toast('الملف أكبر من 4 ميجا — قسّميه أو صوّري صفحات منه', 'err'); file = null; }
+    $('[data-fname]', v).textContent = file ? '✅ ' + file.name : 'اختاري ملف PDF أو صورة'; };
+  $('[data-go]', v).onclick = async (e) => {
+    const text = $('[data-text]', v).value.trim(); if (!file && !text) return toast('اختاري ملفاً أو الصقي نصاً', 'err');
+    const wants = $$('.check input', v).filter(x => x.checked).map(x => x.value);
+    e.target.disabled = true; const pr = $('.ai-progress', v); pr.classList.remove('hidden');
+    try {
+      const r = await db.aiGenerate({ file, text, level: $('[data-level]', v).value, wants }, n => { $('span', pr).textContent = `✨ يكتب الأنشطة… (${n} حرف)`; });
+      const words = (r.words || []).filter(w => w.en);
+      if (!words.length) throw new Error('لم أجد كلمات إنجليزية في الملف');
+      viewTListEdit(v, { id: 'new' }, { title: r.title || '', unit: r.unit || '', class_id: null, words,
+        extras: { riddles: (r.riddles || []).filter(x => x.clue && x.answer), questions: (r.questions || []).filter(q => q.q && q.answer && (q.options || []).length >= 2) } });
+      window.scrollTo(0, 0);
+    } catch (er) { toast(er.message, 'err'); e.target.disabled = false; pr.classList.add('hidden'); }
+  };
 }
 
 // ============== الاختبارات والمهام ==============
@@ -156,7 +203,7 @@ function newActivity(lists, done) {
     <button class="btn big" data-save>حفظ ونشر للطالبات</button>`, { wide: true });
   let kind = 'test';
   $$('[data-kind] button', m.el).forEach(b => b.onclick = () => { $$('[data-kind] button', m.el).forEach(x => x.classList.toggle('on', x === b)); kind = b.dataset.v; });
-  const drawTypes = () => { const l = lists.find(x => x.id === $('[data-list]', m.el).value); const ok = availableModes(l.words);
+  const drawTypes = () => { const l = lists.find(x => x.id === $('[data-list]', m.el).value); const ok = availableModes(l.words, l.extras).filter(t => t !== 'speed');
     $('.types', m.el).innerHTML = ok.map(t => `<label class="check"><input type="checkbox" value="${t}" ${['meaning', 'sentence', 'match', 'translate'].includes(t) ? 'checked' : ''}> ${MODES[t].icon} ${MODES[t].title}</label>`).join(''); };
   $('[data-list]', m.el).onchange = drawTypes; drawTypes();
   $('[data-save]', m.el).onclick = async () => {
@@ -200,8 +247,10 @@ export async function viewAdmin(v) {
   const sName = id => schools.find(s => s.id === id)?.name || '—';
   v.innerHTML = `<h2 class="page-title">⚙️ الإدارة العامة</h2>
     <div class="row between"><h3 class="sec-title">🏫 المدارس (${schools.length})</h3><button class="btn" data-adds>＋ مدرسة</button></div>
-    <div class="table-wrap"><table class="tbl"><tr><th>المدرسة</th><th>المعلمات</th><th></th></tr>${schools.map(s => `<tr><td><b>${esc(s.name)}</b> ${s.id === state.schoolId ? '<span class="pill">الحالية</span>' : ''}</td>
-      <td>${staff.filter(p => p.school_id === s.id).length}</td><td class="nowrap"><button class="btn sm" data-use="${s.id}">إدارتها</button><button class="btn sm ghost danger-t" data-dels="${s.id}">🗑️</button></td></tr>`).join('')}</table></div>
+    <div class="table-wrap"><table class="tbl"><tr><th>المدرسة</th><th>المنسّقة</th><th>المديرة</th><th>معلمات</th><th></th></tr>${schools.map(s => `<tr><td>${esc(s.icon || '🏫')} <b>${esc(s.name)}</b> ${s.id === state.schoolId ? '<span class="pill">الحالية</span>' : ''}<br><small class="muted">${esc(s.region || '')}</small></td>
+      <td>${esc(s.coordinator || '—')}</td><td>${esc(s.principal || '—')}</td><td>${staff.filter(p => p.school_id === s.id).length}</td>
+      <td class="nowrap"><button class="btn sm" data-use="${s.id}">إدارتها</button><button class="btn sm ghost" data-edit="${s.id}">✏️</button><button class="btn sm ghost danger-t" data-dels="${s.id}">🗑️</button></td></tr>`).join('')}</table></div>
+    ${schools.length ? '' : empty('🏫', 'أضيفي مدرستك الأولى والمدارس المشاركة')}
     <h3 class="sec-title">⏳ طلبات تسجيل المعلمات ${pending.length ? `<span class="pill">${pending.length}</span>` : ''}</h3>
     ${pending.map(p => `<div class="act-card"><div class="grow"><b>${esc(p.full_name)}</b><div class="muted small">${esc(sName(p.school_id))} • ${fmtDate(p.created_at)}</div></div>
       <select class="input sm" data-sch="${p.id}">${schools.map(s => `<option value="${s.id}" ${s.id === p.school_id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
@@ -209,10 +258,32 @@ export async function viewAdmin(v) {
     <h3 class="sec-title">👩‍🏫 المعلمات</h3>
     <div class="table-wrap"><table class="tbl"><tr><th>الاسم</th><th>المدرسة</th><th>الدور</th><th></th></tr>${staff.map(p => `<tr><td>${esc(p.full_name)}</td><td>${esc(sName(p.school_id))}</td>
       <td>${p.role === 'admin' ? 'مديرة عامة' : 'معلمة'}</td><td>${p.id === state.me.id ? '' : `<button class="btn sm ghost" data-role="${p.id}">${p.role === 'admin' ? 'جعلها معلمة' : 'جعلها مديرة'}</button>`}</td></tr>`).join('')}</table></div>`;
-  $('[data-adds]', v).onclick = async () => { const n = await promptBox('اسم المدرسة'); if (!n) return; await db.addSchool(n); toast('تمت الإضافة', 'ok'); viewAdmin(v); };
+  $('[data-adds]', v).onclick = () => schoolForm(null, async (o) => { const sc = await db.addSchool(o);
+    if (!state.me.school_id) { await db.updateProfile(state.me.id, { school_id: sc.id }); localStorage.setItem('ew_admin_school', sc.id); location.reload(); return; } viewAdmin(v); });
+  $$('[data-edit]', v).forEach(b => b.onclick = () => schoolForm(schools.find(x => x.id === b.dataset.edit), async (o) => { await db.updateSchool(b.dataset.edit, o);
+    if (b.dataset.edit === state.schoolId) Object.assign(state.school, o); viewAdmin(v); }));
   $$('[data-use]', v).forEach(b => b.onclick = () => { localStorage.setItem('ew_admin_school', b.dataset.use); location.hash = '#/home'; location.reload(); });
   $$('[data-dels]', v).forEach(b => b.onclick = async () => { if (!await confirmBox('حذف المدرسة بكل فصولها وبياناتها؟ لا يمكن التراجع!', 'حذف نهائي')) return; await db.deleteSchool(b.dataset.dels); viewAdmin(v); });
   $$('[data-ok]', v).forEach(b => b.onclick = async () => { await db.updateProfile(b.dataset.ok, { role: 'teacher', school_id: $(`[data-sch="${b.dataset.ok}"]`, v).value }); toast('تم القبول ✅', 'ok'); viewAdmin(v); });
   $$('[data-no]', v).forEach(b => b.onclick = async () => { if (!await confirmBox('رفض الطلب وحذفه؟', 'رفض')) return; await db.deleteProfile(b.dataset.no); viewAdmin(v); });
   $$('[data-role]', v).forEach(b => b.onclick = async () => { const p = staff.find(x => x.id === b.dataset.role); await db.updateProfile(p.id, { role: p.role === 'admin' ? 'teacher' : 'admin' }); viewAdmin(v); });
+}
+
+function schoolForm(sc, onSave) {
+  sc = sc || {}; const icons = ['🏫', '🌿', '🌸', '⭐', '🌙', '🌻', '💎', '🦋', '🌈', '📚'];
+  const m = modal(`<h3>${sc.id ? '✏️ تعديل المدرسة' : '＋ مدرسة جديدة'}</h3>
+    <label>اسم المدرسة<input class="input" data-f="name" value="${esc(sc.name || '')}" placeholder="المتوسطة التاسعة"></label>
+    <label>المنطقة / المدينة<input class="input" data-f="region" value="${esc(sc.region || '')}" placeholder="بريدة"></label>
+    <label>اسم المنسّقة<input class="input" data-f="coordinator" value="${esc(sc.coordinator || '')}" placeholder="أ. ..."></label>
+    <label>اسم مديرة المدرسة<input class="input" data-f="principal" value="${esc(sc.principal || '')}" placeholder="أ. ..."></label>
+    <label>معلمات اللغة الإنجليزية (اختياري)<input class="input" data-f="teachers" value="${esc(sc.teachers || '')}" placeholder="أ. ... ، أ. ..."></label>
+    <label>الأيقونة</label><div class="icons">${icons.map(i => `<button type="button" class="ic-pick ${i === (sc.icon || '🏫') ? 'on' : ''}" data-i="${i}">${i}</button>`).join('')}</div>
+    <button class="btn big" data-save>حفظ</button>`);
+  let icon = sc.icon || '🏫';
+  $$('[data-i]', m.el).forEach(b => b.onclick = () => { icon = b.dataset.i; $$('[data-i]', m.el).forEach(x => x.classList.toggle('on', x === b)); });
+  $('[data-save]', m.el).onclick = async (e) => {
+    const o = { icon }; $$('[data-f]', m.el).forEach(i => o[i.dataset.f] = i.value.trim() || null);
+    if (!o.name) return toast('اكتبي اسم المدرسة', 'err'); e.target.disabled = true;
+    try { await onSave(o); m.close(); toast('تم الحفظ ✅', 'ok'); } catch (er) { toast(er.message, 'err'); e.target.disabled = false; }
+  };
 }
