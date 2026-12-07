@@ -1,0 +1,11 @@
+{
+  "name": "English World",
+  "short_name": "English World",
+  "start_url": "./#/home",
+  "display": "standalone",
+  "dir": "rtl",
+  "lang": "ar",
+  "background_color": "#f7f6fd",
+  "theme_color": "#6c5ce7",
+  "icons": [{ "src": "assets/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

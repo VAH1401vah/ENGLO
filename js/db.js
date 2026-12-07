@@ -1,0 +1,400 @@
+// طبقة البيانات: نفس الدوال تعمل مع Supabase (أونلاين) أو التخزين المحلي (تجريبي)
+import { CONFIG } from './config.js';
+
+export const uuid = () => (crypto.randomUUID ? crypto.randomUUID()
+  : 'id-' + Math.random().toString(36).slice(2) + Date.now().toString(36));
+const now = () => new Date().toISOString();
+const dayStart = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.toISOString(); };
+const rand4 = () => String(Math.floor(1000 + Math.random() * 9000));
+const rand5 = () => String(Math.floor(10000 + Math.random() * 90000));
+const byDate = (a, b) => (b.created_at || '').localeCompare(a.created_at || '');
+export const studentEmail = (login) => `s${login}@${CONFIG.STUDENT_EMAIL_DOMAIN}`;
+export const studentPassword = (login, code) => `EW-${code}-${login}`;
+
+export const POINTS = { perCorrect: 5, passBonus: 20, passRatio: 0.7, project: 20, star: 5 };
+export function calcAttemptPoints(score, total) {
+  total = Math.max(0, Math.min(total, 50)); score = Math.max(0, Math.min(score, total));
+  return score * POINTS.perCorrect + (total > 0 && score >= POINTS.passRatio * total ? POINTS.passBonus : 0);
+}
+
+export let db = null;
+export async function initDB() {
+  db = (CONFIG.SUPABASE_URL && CONFIG.SUPABASE_ANON_KEY) ? await createSupabaseDB() : createLocalDB();
+  return db;
+}
+
+function blobToDataURL(blob) {
+  return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
+}
+function loadScript(src) {
+  return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('تعذّر تحميل ' + src)); document.head.appendChild(s); });
+}
+
+// =============================================================
+//  الوضع التجريبي (localStorage)
+// =============================================================
+function seed() {
+  const school = { id: uuid(), name: 'متوسطة أم المؤمنين عائشة بنت أبي بكر', created_at: now() };
+  const c1 = { id: uuid(), school_id: school.id, name: '١/١', grade: 'الأول المتوسط', created_at: now() };
+  const c2 = { id: uuid(), school_id: school.id, name: '٢/١', grade: 'الثاني المتوسط', created_at: now() };
+  const admin = { id: uuid(), role: 'admin', full_name: 'المديرة العامة', school_id: school.id, class_id: null, points: 0, created_at: now() };
+  const teacher = { id: uuid(), role: 'teacher', full_name: 'أ. سمر', school_id: school.id, class_id: null, points: 0, created_at: now() };
+  const studs = [
+    ['سارة أحمد', '11111', '1111', c1, 120], ['نورة خالد', '22222', '2222', c1, 85],
+    ['ريم محمد', '33333', '3333', c1, 40], ['لمى عبدالله', '44444', '4444', c2, 60],
+  ].map(([n, l, c, cl, pts]) => ({ p: { id: uuid(), role: 'student', full_name: n, school_id: school.id, class_id: cl.id, login_no: l, points: pts, created_at: now() }, l, c }));
+  const L = (title, unit, lines) => ({
+    id: uuid(), school_id: school.id, class_id: null, title, unit, created_by: teacher.id, created_at: now(),
+    words: lines.map(s => { const [en, ar, sentence, category] = s.split('|').map(x => x.trim()); return { en, ar, sentence, category }; }),
+  });
+  const jobs = L('Jobs — المهن', 'Unit 1', [
+    'doctor|طبيبة|The doctor works in a hospital.|Health', 'nurse|ممرضة|The nurse helps sick people.|Health',
+    'dentist|طبيبة أسنان|I visit the dentist twice a year.|Health', 'teacher|معلمة|My teacher is very kind.|School',
+    'student|طالبة|She is a good student.|School', 'librarian|أمينة مكتبة|The librarian gives me books.|School',
+    'pilot|طيار|The pilot flies the plane.|Transport', 'driver|سائق|The bus driver drives carefully.|Transport',
+    'captain|قبطان|The captain sails the ship.|Transport', 'engineer|مهندسة|The engineer builds bridges.|',
+  ]);
+  const food = L('Food — الطعام', 'Unit 2', [
+    'apple|تفاحة|I eat an apple every day.|Fruits', 'banana|موزة|The monkey likes the banana.|Fruits',
+    'orange|برتقالة|This orange is sweet.|Fruits', 'carrot|جزرة|A carrot is good for your eyes.|Vegetables',
+    'tomato|طماطم|I put a tomato in the salad.|Vegetables', 'potato|بطاطس|My mother cooks a potato soup.|Vegetables',
+    'milk|حليب|I drink milk in the morning.|Drinks', 'juice|عصير|Mango juice is my favorite.|Drinks',
+    'water|ماء|Drink water every day.|Drinks',
+  ]);
+  const act = { id: uuid(), school_id: school.id, class_id: c1.id, list_id: jobs.id, kind: 'test', title: 'اختبار المهن القصير', types: ['meaning', 'sentence', 'match', 'odd'], question_count: 10, due_date: null, created_by: teacher.id, created_at: now() };
+  return {
+    session: null, schools: [school], classes: [c1, c2],
+    profiles: [admin, teacher, ...studs.map(s => s.p)],
+    creds: [{ email: 'admin@demo.com', password: '123456', user_id: admin.id }, { email: 'teacher@demo.com', password: '123456', user_id: teacher.id },
+      ...studs.map(s => ({ login: s.l, code: s.c, user_id: s.p.id }))],
+    word_lists: [jobs, food], activities: [act], attempts: [],
+    points_log: studs.map(s => ({ id: uuid(), student_id: s.p.id, school_id: school.id, points: s.p.points, reason: 'نقاط البداية', source: 'bonus', created_at: now() })),
+    recordings: [], projects: [], likes: [], saved: [],
+    messages: [{ id: uuid(), school_id: school.id, from_id: teacher.id, to_id: null, class_id: c1.id, body: 'أهلاً بكن في English World 🌍 ابدأن بقائمة المهن!', created_at: now() }],
+  };
+}
+
+function createLocalDB() {
+  const KEY = 'ew_demo_v1';
+  let S; try { S = JSON.parse(localStorage.getItem(KEY)); } catch { S = null; }
+  if (!S) S = seed();
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { throw new Error('مساحة الوضع التجريبي ممتلئة'); } };
+  save();
+  const me = () => S.profiles.find(p => p.id === S.session) || null;
+  const need = () => { const m = me(); if (!m) throw new Error('سجّلي الدخول أولاً'); return m; };
+  const addPoints = (student_id, points, reason, source) => {
+    if (!points) return; const p = S.profiles.find(x => x.id === student_id); if (!p) return;
+    S.points_log.push({ id: uuid(), student_id, school_id: p.school_id, points, reason, source, created_at: now() });
+    p.points = (p.points || 0) + points;
+  };
+  const putMedia = async (blob) => {
+    const id = 'm_' + uuid(); const url = await blobToDataURL(blob);
+    try { localStorage.setItem('ew_media_' + id, url); } catch { throw new Error('الملف كبير على الوضع التجريبي'); }
+    return id;
+  };
+  const upsert = (arr, obj) => { const i = arr.findIndex(x => x.id === obj.id); if (i >= 0) arr[i] = { ...arr[i], ...obj }; else arr.push({ id: uuid(), created_at: now(), ...obj }); return obj.id ? arr.find(x => x.id === obj.id) : arr[arr.length - 1]; };
+
+  return {
+    mode: 'demo',
+    async reset() { localStorage.removeItem(KEY); S = seed(); save(); },
+    async getSession() { return me(); },
+    async loginStudent(login, code) {
+      const c = S.creds.find(c => c.login === String(login).trim() && c.code === String(code).trim());
+      if (!c || !S.profiles.some(p => p.id === c.user_id)) throw new Error('رقم الدخول أو الرمز السري غير صحيح');
+      S.session = c.user_id; save(); return me();
+    },
+    async loginStaff(email, password) {
+      const c = S.creds.find(c => c.email === email.trim().toLowerCase() && c.password === password);
+      if (!c) throw new Error('البريد أو كلمة المرور غير صحيحة');
+      S.session = c.user_id; save(); return me();
+    },
+    async signupTeacher({ email, password, full_name, school_id }) {
+      email = email.trim().toLowerCase();
+      if (S.creds.some(c => c.email === email)) throw new Error('البريد مسجّل مسبقاً');
+      const id = uuid(); S.profiles.push({ id, role: 'pending', full_name, school_id, class_id: null, points: 0, created_at: now() });
+      S.creds.push({ email, password, user_id: id }); S.session = id; save(); return me();
+    },
+    async logout() { S.session = null; save(); },
+
+    async listSchools() { return [...S.schools]; },
+    async addSchool(name) { const s = { id: uuid(), name, created_at: now() }; S.schools.push(s); save(); return s; },
+    async deleteSchool(id) { S.schools = S.schools.filter(s => s.id !== id); S.classes = S.classes.filter(c => c.school_id !== id); save(); },
+    async listClasses(school_id) { return S.classes.filter(c => !school_id || c.school_id === school_id).sort((a, b) => a.name.localeCompare(b.name, 'ar')); },
+    async addClass(o) { const c = { id: uuid(), ...o, created_at: now() }; S.classes.push(c); save(); return c; },
+    async deleteClass(id) { S.classes = S.classes.filter(c => c.id !== id); S.profiles.forEach(p => { if (p.class_id === id) p.class_id = null; }); save(); },
+
+    async listProfiles({ school_id, class_id, role } = {}) {
+      return S.profiles.filter(p => (!school_id || p.school_id === school_id) && (!class_id || p.class_id === class_id)
+        && (!role || (Array.isArray(role) ? role.includes(p.role) : p.role === role)))
+        .sort((a, b) => a.full_name.localeCompare(b.full_name, 'ar'));
+    },
+    async addStudent({ full_name, class_id, school_id }) {
+      let login; do { login = rand5(); } while (S.creds.some(c => c.login === login));
+      const code = rand4(); const id = uuid();
+      const p = { id, role: 'student', full_name, school_id, class_id, login_no: login, points: 0, created_at: now() };
+      S.profiles.push(p); S.creds.push({ login, code, user_id: id }); save();
+      return { profile: p, login_no: login, code };
+    },
+    async getCodes(ids) { const m = {}; S.creds.forEach(c => { if (c.code && ids.includes(c.user_id)) m[c.user_id] = c.code; }); return m; },
+    async updateProfile(id, patch) { const p = S.profiles.find(x => x.id === id); Object.assign(p, patch); save(); return p; },
+    async deleteProfile(id) { S.profiles = S.profiles.filter(p => p.id !== id); S.creds = S.creds.filter(c => c.user_id !== id); save(); },
+
+    async listWordLists({ school_id, class_id } = {}) {
+      return S.word_lists.filter(l => (!school_id || l.school_id === school_id) && (!class_id || !l.class_id || l.class_id === class_id)).sort(byDate);
+    },
+    async getWordList(id) { return S.word_lists.find(l => l.id === id) || null; },
+    async saveWordList(l) { const r = upsert(S.word_lists, l); save(); return r; },
+    async deleteWordList(id) { S.word_lists = S.word_lists.filter(l => l.id !== id); S.activities = S.activities.filter(a => a.list_id !== id); save(); },
+
+    async listActivities({ school_id, class_id } = {}) {
+      return S.activities.filter(a => (!school_id || a.school_id === school_id) && (!class_id || !a.class_id || a.class_id === class_id)).sort(byDate);
+    },
+    async getActivity(id) { return S.activities.find(a => a.id === id) || null; },
+    async saveActivity(a) { const r = upsert(S.activities, a); save(); return r; },
+    async deleteActivity(id) { S.activities = S.activities.filter(a => a.id !== id); save(); },
+
+    async addAttempt(a) {
+      const m = need(); const since = dayStart();
+      const already = S.attempts.some(x => x.student_id === m.id && x.mode === a.mode && (x.list_id || null) === (a.list_id || null)
+        && (x.activity_id || null) === (a.activity_id || null) && x.created_at >= since);
+      const total = Math.min(a.total, 50); const score = Math.min(a.score, total);
+      const points = already ? 0 : calcAttemptPoints(score, total);
+      const row = { id: uuid(), ...a, score, total, student_id: m.id, school_id: m.school_id, class_id: m.class_id, points, created_at: now() };
+      S.attempts.push(row); addPoints(m.id, points, a.title || a.mode, 'attempt'); save(); return row;
+    },
+    async listAttempts({ student_id, class_id, activity_id, school_id } = {}) {
+      return S.attempts.filter(x => (!student_id || x.student_id === student_id) && (!class_id || x.class_id === class_id)
+        && (!activity_id || x.activity_id === activity_id) && (!school_id || x.school_id === school_id)).sort(byDate);
+    },
+    async listPointsLog({ student_id }) { return S.points_log.filter(l => l.student_id === student_id).sort(byDate); },
+    async awardPoints({ student_id, points, reason }) { addPoints(student_id, +points, reason, 'bonus'); save(); },
+    async leaderboard({ school_id, class_id, since }) {
+      return S.profiles.filter(p => p.role === 'student' && p.school_id === school_id && (!class_id || p.class_id === class_id))
+        .map(p => ({ student_id: p.id, full_name: p.full_name, class_id: p.class_id,
+          points: since ? S.points_log.filter(l => l.student_id === p.id && l.created_at >= since).reduce((a, b) => a + b.points, 0) : p.points }))
+        .sort((a, b) => b.points - a.points);
+    },
+
+    async addRecording({ blob, word, list_id }) {
+      const m = need(); const audio_path = await putMedia(blob);
+      const r = { id: uuid(), student_id: m.id, class_id: m.class_id, school_id: m.school_id, list_id, word, audio_path, stars: null, feedback: null, created_at: now() };
+      S.recordings.push(r); save(); return r;
+    },
+    async listRecordings({ student_id, school_id, class_id } = {}) {
+      return S.recordings.filter(r => (!student_id || r.student_id === student_id) && (!school_id || r.school_id === school_id) && (!class_id || r.class_id === class_id)).sort(byDate);
+    },
+    async reviewRecording(id, { stars, feedback }) {
+      const r = S.recordings.find(x => x.id === id); const first = r.stars == null && stars;
+      Object.assign(r, { stars, feedback, reviewed_at: now() });
+      if (first) addPoints(r.student_id, stars * POINTS.star, 'تسجيل صوتي: ' + r.word, 'recording'); save();
+    },
+    async deleteRecording(id) { S.recordings = S.recordings.filter(r => r.id !== id); save(); },
+    async mediaUrl(path) { return localStorage.getItem('ew_media_' + path) || ''; },
+
+    async listMessages() {
+      const m = need(); const staff = m.role === 'teacher' || m.role === 'admin';
+      return S.messages.filter(x => x.from_id === m.id || x.to_id === m.id
+        || (!x.to_id && (x.class_id === m.class_id || (staff && x.school_id === m.school_id)))).sort((a, b) => a.created_at.localeCompare(b.created_at));
+    },
+    async sendMessage({ to_id = null, class_id = null, body = '', blob = null }) {
+      const m = need(); const audio_path = blob ? await putMedia(blob) : null;
+      const r = { id: uuid(), school_id: m.school_id, from_id: m.id, to_id, class_id, body, audio_path, created_at: now() };
+      S.messages.push(r); save(); return r;
+    },
+
+    async listProjects({ school_id }) {
+      const m = need();
+      return S.projects.filter(p => p.school_id === school_id).map(p => ({ ...p,
+        likes: S.likes.filter(l => l.project_id === p.id).length, liked: S.likes.some(l => l.project_id === p.id && l.user_id === m.id) })).sort(byDate);
+    },
+    async addProject({ title, description, blob }) {
+      const m = need(); const image_path = await putMedia(blob);
+      const p = { id: uuid(), student_id: m.id, school_id: m.school_id, class_id: m.class_id, title, description, image_path, teacher_comment: null, created_at: now() };
+      S.projects.push(p); if (m.role === 'student') addPoints(m.id, POINTS.project, 'مشروع: ' + title, 'project'); save(); return p;
+    },
+    async toggleLike(project_id) {
+      const m = need(); const i = S.likes.findIndex(l => l.project_id === project_id && l.user_id === m.id);
+      if (i >= 0) S.likes.splice(i, 1); else S.likes.push({ project_id, user_id: m.id }); save();
+    },
+    async commentProject(id, teacher_comment) { S.projects.find(p => p.id === id).teacher_comment = teacher_comment; save(); },
+    async deleteProject(id) { S.projects = S.projects.filter(p => p.id !== id); save(); },
+
+    async listSaved() { const m = need(); return S.saved.filter(s => s.student_id === m.id).sort(byDate); },
+    async saveWord({ en, ar }) { const m = need(); if (!S.saved.some(s => s.student_id === m.id && s.en === en)) S.saved.push({ student_id: m.id, en, ar, created_at: now() }); save(); },
+    async removeSaved(en) { const m = need(); S.saved = S.saved.filter(s => !(s.student_id === m.id && s.en === en)); save(); },
+  };
+}
+
+// =============================================================
+//  Supabase (أونلاين)
+// =============================================================
+const ERR = [
+  [/Invalid login credentials/i, 'بيانات الدخول غير صحيحة'],
+  [/already registered|already exists/i, 'الحساب مسجّل مسبقاً'],
+  [/Password should be/i, 'كلمة المرور قصيرة (٦ أحرف على الأقل)'],
+  [/rate limit/i, 'محاولات كثيرة، انتظري دقيقة ثم أعيدي المحاولة'],
+  [/row-level security|permission denied|not allowed|غير مسموح/i, 'ليس لديك صلاحية لهذه العملية'],
+  [/Email not confirmed/i, 'البريد غير مؤكد — عطّلي "Confirm email" في إعدادات Supabase'],
+  [/Failed to fetch|NetworkError/i, 'تحقّقي من اتصال الإنترنت'],
+];
+const tr = (m) => { for (const [re, t] of ERR) if (re.test(m)) return t; return m; };
+
+async function createSupabaseDB() {
+  await loadScript('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js');
+  const { createClient } = window.supabase;
+  const sb = createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY);
+  const ok = ({ data, error }) => { if (error) throw new Error(tr(error.message)); return data; };
+  let me = null;
+  const need = () => { if (!me) throw new Error('سجّلي الدخول أولاً'); return me; };
+  const urlCache = new Map();
+  const upload = async (blob) => {
+    const m = need();
+    const t = blob.type || ''; const ext = t.includes('jpeg') ? 'jpg' : t.includes('png') ? 'png' : t.includes('mp4') ? 'm4a' : t.includes('ogg') ? 'ogg' : t.includes('webm') ? 'webm' : 'bin';
+    const path = `${m.school_id}/${m.id}/${uuid()}.${ext}`;
+    ok(await sb.storage.from('media').upload(path, blob, { contentType: t || undefined, upsert: false }));
+    return path;
+  };
+  const sel = (t) => sb.from(t).select('*');
+
+  return {
+    mode: 'live',
+    async getSession() {
+      const { data: { session } } = await sb.auth.getSession();
+      if (!session) return (me = null);
+      me = ok(await sb.from('profiles').select('*').eq('id', session.user.id).maybeSingle());
+      return me;
+    },
+    async loginStudent(login, code) {
+      login = String(login).trim(); code = String(code).trim();
+      const { error } = await sb.auth.signInWithPassword({ email: studentEmail(login), password: studentPassword(login, code) });
+      if (error) throw new Error(/fetch/i.test(error.message) ? tr(error.message) : 'رقم الدخول أو الرمز السري غير صحيح');
+      const p = await this.getSession(); if (!p) { await sb.auth.signOut(); throw new Error('الحساب غير موجود — راجعي معلمتك'); } return p;
+    },
+    async loginStaff(email, password) {
+      ok(await sb.auth.signInWithPassword({ email: email.trim(), password }));
+      return this.getSession();
+    },
+    async signupTeacher({ email, password, full_name, school_id }) {
+      ok(await sb.auth.signUp({ email: email.trim(), password, options: { data: { role: 'teacher', full_name, school_id } } }));
+      return this.getSession();
+    },
+    async logout() { await sb.auth.signOut(); me = null; },
+
+    async listSchools() { return ok(await sel('schools').order('name')); },
+    async addSchool(name) { return ok(await sb.from('schools').insert({ name }).select().single()); },
+    async deleteSchool(id) { ok(await sb.from('schools').delete().eq('id', id)); },
+    async listClasses(school_id) { let q = sel('classes').order('name'); if (school_id) q = q.eq('school_id', school_id); return ok(await q); },
+    async addClass(o) { return ok(await sb.from('classes').insert(o).select().single()); },
+    async deleteClass(id) { ok(await sb.from('classes').delete().eq('id', id)); },
+
+    async listProfiles({ school_id, class_id, role } = {}) {
+      let q = sel('profiles').order('full_name');
+      if (school_id) q = q.eq('school_id', school_id); if (class_id) q = q.eq('class_id', class_id);
+      if (role) q = Array.isArray(role) ? q.in('role', role) : q.eq('role', role);
+      return ok(await q);
+    },
+    async addStudent({ full_name, class_id, school_id }) {
+      const tmp = createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY,
+        { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'ew-tmp-' + uuid() } });
+      for (let tries = 0; tries < 6; tries++) {
+        const login = rand5(), code = rand4();
+        const { data, error } = await tmp.auth.signUp({ email: studentEmail(login), password: studentPassword(login, code),
+          options: { data: { role: 'student', full_name, school_id, class_id, login_no: login } } });
+        if (error) { if (/registered|exists|Database error/i.test(error.message)) continue; throw new Error(tr(error.message)); }
+        const id = data.user.id;
+        ok(await sb.from('student_codes').upsert({ student_id: id, code }));
+        const profile = ok(await sb.from('profiles').select('*').eq('id', id).single());
+        return { profile, login_no: login, code };
+      }
+      throw new Error('تعذّر إنشاء رقم دخول، أعيدي المحاولة');
+    },
+    async getCodes(ids) {
+      if (!ids.length) return {}; const rows = ok(await sb.from('student_codes').select('*').in('student_id', ids));
+      return Object.fromEntries(rows.map(r => [r.student_id, r.code]));
+    },
+    async updateProfile(id, patch) { return ok(await sb.from('profiles').update(patch).eq('id', id).select().single()); },
+    async deleteProfile(id) { ok(await sb.from('profiles').delete().eq('id', id)); },
+
+    async listWordLists({ school_id, class_id } = {}) {
+      let q = sel('word_lists').order('created_at', { ascending: false });
+      if (school_id) q = q.eq('school_id', school_id); if (class_id) q = q.or(`class_id.is.null,class_id.eq.${class_id}`);
+      return ok(await q);
+    },
+    async getWordList(id) { return ok(await sel('word_lists').eq('id', id).maybeSingle()); },
+    async saveWordList(l) { return ok(await sb.from('word_lists').upsert(l).select().single()); },
+    async deleteWordList(id) { ok(await sb.from('word_lists').delete().eq('id', id)); },
+
+    async listActivities({ school_id, class_id } = {}) {
+      let q = sel('activities').order('created_at', { ascending: false });
+      if (school_id) q = q.eq('school_id', school_id); if (class_id) q = q.or(`class_id.is.null,class_id.eq.${class_id}`);
+      return ok(await q);
+    },
+    async getActivity(id) { return ok(await sel('activities').eq('id', id).maybeSingle()); },
+    async saveActivity(a) { return ok(await sb.from('activities').upsert(a).select().single()); },
+    async deleteActivity(id) { ok(await sb.from('activities').delete().eq('id', id)); },
+
+    async addAttempt(a) {
+      const row = ok(await sb.from('attempts').insert({ list_id: a.list_id || null, activity_id: a.activity_id || null, mode: a.mode, title: a.title,
+        score: a.score, total: a.total, details: a.details || null, student_id: need().id }).select().single());
+      await this.getSession(); return row;
+    },
+    async listAttempts({ student_id, class_id, activity_id, school_id } = {}) {
+      let q = sel('attempts').order('created_at', { ascending: false }).limit(2000);
+      if (student_id) q = q.eq('student_id', student_id); if (class_id) q = q.eq('class_id', class_id);
+      if (activity_id) q = q.eq('activity_id', activity_id); if (school_id) q = q.eq('school_id', school_id);
+      return ok(await q);
+    },
+    async listPointsLog({ student_id }) { return ok(await sel('points_log').eq('student_id', student_id).order('created_at', { ascending: false }).limit(300)); },
+    async awardPoints({ student_id, points, reason }) { ok(await sb.from('points_log').insert({ student_id, points: +points, reason, source: 'bonus' })); },
+    async leaderboard({ school_id, class_id, since }) {
+      return ok(await sb.rpc('leaderboard', { p_school: school_id, p_class: class_id || null, p_since: since || null }));
+    },
+
+    async addRecording({ blob, word, list_id }) {
+      const audio_path = await upload(blob);
+      return ok(await sb.from('recordings').insert({ word, list_id: list_id || null, audio_path, student_id: need().id }).select().single());
+    },
+    async listRecordings({ student_id, school_id, class_id } = {}) {
+      let q = sel('recordings').order('created_at', { ascending: false }).limit(500);
+      if (student_id) q = q.eq('student_id', student_id); if (school_id) q = q.eq('school_id', school_id); if (class_id) q = q.eq('class_id', class_id);
+      return ok(await q);
+    },
+    async reviewRecording(id, { stars, feedback }) { ok(await sb.from('recordings').update({ stars, feedback, reviewed_at: now() }).eq('id', id)); },
+    async deleteRecording(id) { ok(await sb.from('recordings').delete().eq('id', id)); },
+    async mediaUrl(path) {
+      if (!path) return ''; const c = urlCache.get(path); if (c && c.exp > Date.now()) return c.url;
+      const { data, error } = await sb.storage.from('media').createSignedUrl(path, 3600);
+      if (error) return ''; urlCache.set(path, { url: data.signedUrl, exp: Date.now() + 3500e3 }); return data.signedUrl;
+    },
+
+    async listMessages() { return ok(await sel('messages').order('created_at').limit(1000)); },
+    async sendMessage({ to_id = null, class_id = null, body = '', blob = null }) {
+      const audio_path = blob ? await upload(blob) : null;
+      return ok(await sb.from('messages').insert({ to_id, class_id, body, audio_path, from_id: need().id }).select().single());
+    },
+
+    async listProjects({ school_id }) {
+      const m = need();
+      const ps = ok(await sel('projects').eq('school_id', school_id).order('created_at', { ascending: false }).limit(300));
+      if (!ps.length) return ps;
+      const likes = ok(await sb.from('project_likes').select('*').in('project_id', ps.map(p => p.id)));
+      return ps.map(p => ({ ...p, likes: likes.filter(l => l.project_id === p.id).length, liked: likes.some(l => l.project_id === p.id && l.user_id === m.id) }));
+    },
+    async addProject({ title, description, blob }) {
+      const image_path = await upload(blob);
+      const p = ok(await sb.from('projects').insert({ title, description, image_path, student_id: need().id }).select().single());
+      await this.getSession(); return p;
+    },
+    async toggleLike(project_id) {
+      const m = need();
+      const { count } = await sb.from('project_likes').delete({ count: 'exact' }).eq('project_id', project_id).eq('user_id', m.id);
+      if (!count) ok(await sb.from('project_likes').insert({ project_id, user_id: m.id }));
+    },
+    async commentProject(id, teacher_comment) { ok(await sb.from('projects').update({ teacher_comment }).eq('id', id)); },
+    async deleteProject(id) { ok(await sb.from('projects').delete().eq('id', id)); },
+
+    async listSaved() { return ok(await sel('saved_words').eq('student_id', need().id).order('created_at', { ascending: false })); },
+    async saveWord({ en, ar }) { ok(await sb.from('saved_words').upsert({ en, ar, student_id: need().id })); },
+    async removeSaved(en) { ok(await sb.from('saved_words').delete().eq('student_id', need().id).eq('en', en)); },
+  };
+}

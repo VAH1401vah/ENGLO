@@ -1,0 +1,439 @@
+-- =====================================================================
+--  English World — قاعدة البيانات (Supabase / PostgreSQL)
+--  انسخي هذا الملف كاملاً في: Supabase → SQL Editor → New query → Run
+--  آمن لإعادة التشغيل (يستخدم if not exists / or replace)
+-- =====================================================================
+
+create extension if not exists pgcrypto;
+
+-- ---------- الجداول ----------
+create table if not exists public.schools (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.classes (
+  id uuid primary key default gen_random_uuid(),
+  school_id uuid not null references public.schools on delete cascade,
+  name text not null,
+  grade text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.profiles (
+  id uuid primary key references auth.users on delete cascade,
+  role text not null default 'pending' check (role in ('admin','teacher','student','pending')),
+  full_name text not null default '',
+  school_id uuid references public.schools on delete set null,
+  class_id uuid references public.classes on delete set null,
+  login_no text unique,
+  points int not null default 0,
+  created_at timestamptz not null default now()
+);
+
+-- الرموز السرية للطالبات (تراها المعلمات فقط لطباعة البطاقات)
+create table if not exists public.student_codes (
+  student_id uuid primary key references public.profiles on delete cascade,
+  code text not null
+);
+
+create table if not exists public.word_lists (
+  id uuid primary key default gen_random_uuid(),
+  school_id uuid not null references public.schools on delete cascade,
+  class_id uuid references public.classes on delete cascade,   -- فارغ = لكل فصول المدرسة
+  title text not null,
+  unit text,
+  words jsonb not null default '[]',                           -- [{en, ar, sentence, category}]
+  created_by uuid references public.profiles on delete set null default auth.uid(),
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.activities (
+  id uuid primary key default gen_random_uuid(),
+  school_id uuid not null references public.schools on delete cascade,
+  class_id uuid references public.classes on delete cascade,
+  list_id uuid references public.word_lists on delete cascade,
+  kind text not null default 'practice' check (kind in ('test','practice')),
+  title text not null,
+  types text[] not null default '{meaning}',
+  question_count int not null default 10,
+  due_date date,
+  created_by uuid references public.profiles on delete set null default auth.uid(),
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.attempts (
+  id uuid primary key default gen_random_uuid(),
+  student_id uuid references public.profiles on delete cascade,
+  school_id uuid,
+  class_id uuid,
+  list_id uuid references public.word_lists on delete set null,
+  activity_id uuid references public.activities on delete set null,
+  mode text not null,
+  title text,
+  score int not null default 0,
+  total int not null default 0,
+  points int not null default 0,
+  details jsonb,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.points_log (
+  id uuid primary key default gen_random_uuid(),
+  student_id uuid not null references public.profiles on delete cascade,
+  school_id uuid,
+  points int not null,
+  reason text,
+  source text default 'bonus',
+  given_by uuid,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.recordings (
+  id uuid primary key default gen_random_uuid(),
+  student_id uuid references public.profiles on delete cascade,
+  school_id uuid,
+  class_id uuid,
+  list_id uuid references public.word_lists on delete set null,
+  word text not null,
+  audio_path text not null,
+  stars int check (stars between 1 and 3),
+  feedback text,
+  reviewed_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.messages (
+  id uuid primary key default gen_random_uuid(),
+  school_id uuid,
+  from_id uuid references public.profiles on delete cascade,
+  to_id uuid references public.profiles on delete cascade,     -- فارغ = إعلان لفصل
+  class_id uuid references public.classes on delete cascade,
+  body text,
+  audio_path text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.projects (
+  id uuid primary key default gen_random_uuid(),
+  student_id uuid references public.profiles on delete cascade,
+  school_id uuid,
+  class_id uuid,
+  title text not null,
+  description text,
+  image_path text not null,
+  teacher_comment text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.project_likes (
+  project_id uuid references public.projects on delete cascade,
+  user_id uuid references public.profiles on delete cascade default auth.uid(),
+  primary key (project_id, user_id)
+);
+
+create table if not exists public.saved_words (
+  student_id uuid references public.profiles on delete cascade default auth.uid(),
+  en text not null,
+  ar text,
+  created_at timestamptz not null default now(),
+  primary key (student_id, en)
+);
+
+create index if not exists attempts_student_idx on public.attempts(student_id, created_at);
+create index if not exists attempts_school_idx on public.attempts(school_id);
+create index if not exists points_log_student_idx on public.points_log(student_id, created_at);
+create index if not exists recordings_school_idx on public.recordings(school_id, created_at);
+create index if not exists messages_school_idx on public.messages(school_id, created_at);
+create index if not exists projects_school_idx on public.projects(school_id, created_at);
+
+-- ---------- دوال مساعدة ----------
+create or replace function public.my_role() returns text language sql stable security definer set search_path = public as
+$$ select role from public.profiles where id = auth.uid() $$;
+create or replace function public.my_school() returns uuid language sql stable security definer set search_path = public as
+$$ select school_id from public.profiles where id = auth.uid() $$;
+create or replace function public.my_class() returns uuid language sql stable security definer set search_path = public as
+$$ select class_id from public.profiles where id = auth.uid() $$;
+create or replace function public.is_admin() returns boolean language sql stable security definer set search_path = public as
+$$ select coalesce((select role = 'admin' from public.profiles where id = auth.uid()), false) $$;
+create or replace function public.is_staff() returns boolean language sql stable security definer set search_path = public as
+$$ select coalesce((select role in ('admin','teacher') from public.profiles where id = auth.uid()), false) $$;
+
+-- ---------- إنشاء الملف الشخصي تلقائياً عند التسجيل ----------
+create or replace function public.handle_new_user() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare m jsonb := coalesce(new.raw_user_meta_data, '{}'::jsonb);
+begin
+  insert into public.profiles (id, role, full_name, school_id, class_id, login_no)
+  values (
+    new.id,
+    case when m->>'role' = 'student' then 'student' else 'pending' end,
+    coalesce(m->>'full_name', ''),
+    nullif(m->>'school_id', '')::uuid,
+    case when m->>'role' = 'student' then nullif(m->>'class_id', '')::uuid end,
+    case when m->>'role' = 'student' then m->>'login_no' end
+  );
+  return new;
+end $$;
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created after insert on auth.users
+  for each row execute function public.handle_new_user();
+
+-- منع تعديل الدور/النقاط من المتصفح (إلا للمديرة العامة)
+create or replace function public.guard_profile() returns trigger language plpgsql as $$
+begin
+  if current_user = 'authenticated' and not public.is_admin() then
+    if new.role is distinct from old.role or new.points is distinct from old.points
+       or new.login_no is distinct from old.login_no then
+      raise exception 'غير مسموح بتعديل الدور أو النقاط';
+    end if;
+  end if;
+  return new;
+end $$;
+drop trigger if exists profiles_guard on public.profiles;
+create trigger profiles_guard before update on public.profiles
+  for each row execute function public.guard_profile();
+
+-- ---------- النقاط ----------
+create or replace function public.points_log_before() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  select school_id into new.school_id from public.profiles where id = new.student_id;
+  if new.given_by is null then new.given_by := auth.uid(); end if;
+  return new;
+end $$;
+create or replace function public.points_log_after() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  update public.profiles set points = points + new.points where id = new.student_id;
+  return new;
+end $$;
+drop trigger if exists points_log_b on public.points_log;
+create trigger points_log_b before insert on public.points_log for each row execute function public.points_log_before();
+drop trigger if exists points_log_a on public.points_log;
+create trigger points_log_a after insert on public.points_log for each row execute function public.points_log_after();
+
+-- محاولات الأنشطة: ٥ نقاط لكل إجابة صحيحة + ٢٠ عند ٧٠٪ — مرة واحدة يومياً لكل نشاط
+create or replace function public.attempts_before() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare already int;
+begin
+  new.student_id := auth.uid();
+  select school_id, class_id into new.school_id, new.class_id from public.profiles where id = auth.uid();
+  new.total := greatest(0, least(coalesce(new.total, 0), 50));
+  new.score := greatest(0, least(coalesce(new.score, 0), new.total));
+  select count(*) into already from public.attempts a
+   where a.student_id = new.student_id and a.mode = new.mode
+     and a.list_id is not distinct from new.list_id
+     and a.activity_id is not distinct from new.activity_id
+     and a.created_at >= date_trunc('day', now());
+  if already > 0 then new.points := 0;
+  else new.points := new.score * 5 + case when new.total > 0 and new.score >= 0.7 * new.total then 20 else 0 end;
+  end if;
+  return new;
+end $$;
+create or replace function public.attempts_after() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.points > 0 then
+    insert into public.points_log (student_id, points, reason, source, given_by)
+    values (new.student_id, new.points, coalesce(new.title, new.mode), 'attempt', new.student_id);
+  end if;
+  return new;
+end $$;
+drop trigger if exists attempts_b on public.attempts;
+create trigger attempts_b before insert on public.attempts for each row execute function public.attempts_before();
+drop trigger if exists attempts_a on public.attempts;
+create trigger attempts_a after insert on public.attempts for each row execute function public.attempts_after();
+
+-- التسجيلات الصوتية: نجوم المعلمة × ٥ نقاط
+create or replace function public.recordings_before() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  new.student_id := auth.uid();
+  select school_id, class_id into new.school_id, new.class_id from public.profiles where id = auth.uid();
+  return new;
+end $$;
+create or replace function public.recordings_review() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.stars is not null and old.stars is null then
+    insert into public.points_log (student_id, points, reason, source)
+    values (new.student_id, new.stars * 5, 'تسجيل صوتي: ' || new.word, 'recording');
+  end if;
+  return new;
+end $$;
+drop trigger if exists recordings_b on public.recordings;
+create trigger recordings_b before insert on public.recordings for each row execute function public.recordings_before();
+drop trigger if exists recordings_r on public.recordings;
+create trigger recordings_r after update on public.recordings for each row execute function public.recordings_review();
+
+-- المشاريع: ٢٠ نقطة عند النشر
+create or replace function public.projects_before() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  new.student_id := auth.uid();
+  select school_id, class_id into new.school_id, new.class_id from public.profiles where id = auth.uid();
+  return new;
+end $$;
+create or replace function public.projects_after() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if (select role from public.profiles where id = new.student_id) = 'student' then
+    insert into public.points_log (student_id, points, reason, source)
+    values (new.student_id, 20, 'مشروع: ' || new.title, 'project');
+  end if;
+  return new;
+end $$;
+drop trigger if exists projects_b on public.projects;
+create trigger projects_b before insert on public.projects for each row execute function public.projects_before();
+drop trigger if exists projects_a on public.projects;
+create trigger projects_a after insert on public.projects for each row execute function public.projects_after();
+
+create or replace function public.messages_before() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  new.from_id := auth.uid();
+  select school_id into new.school_id from public.profiles where id = auth.uid();
+  return new;
+end $$;
+drop trigger if exists messages_b on public.messages;
+create trigger messages_b before insert on public.messages for each row execute function public.messages_before();
+
+-- لوحة الشرف (أسبوعية أو كلية)
+create or replace function public.leaderboard(p_school uuid, p_class uuid default null, p_since timestamptz default null)
+returns table (student_id uuid, full_name text, class_id uuid, points bigint)
+language sql stable security definer set search_path = public as $$
+  select p.id, p.full_name, p.class_id,
+    case when p_since is null then p.points::bigint
+         else coalesce((select sum(l.points) from public.points_log l
+                        where l.student_id = p.id and l.created_at >= p_since), 0) end as pts
+  from public.profiles p
+  where p.role = 'student' and p.school_id = p_school
+    and (p_class is null or p.class_id = p_class)
+    and (p_school = public.my_school() or public.is_admin())
+  order by 4 desc, 2
+  limit 100
+$$;
+
+-- ---------- الصلاحيات (Row Level Security) ----------
+alter table public.schools enable row level security;
+alter table public.classes enable row level security;
+alter table public.profiles enable row level security;
+alter table public.student_codes enable row level security;
+alter table public.word_lists enable row level security;
+alter table public.activities enable row level security;
+alter table public.attempts enable row level security;
+alter table public.points_log enable row level security;
+alter table public.recordings enable row level security;
+alter table public.messages enable row level security;
+alter table public.projects enable row level security;
+alter table public.project_likes enable row level security;
+alter table public.saved_words enable row level security;
+
+do $$ declare r record; begin
+  for r in select policyname, tablename from pg_policies where schemaname = 'public' loop
+    execute format('drop policy if exists %I on public.%I', r.policyname, r.tablename);
+  end loop;
+end $$;
+
+-- المدارس: الأسماء ظاهرة للجميع (لصفحة تسجيل المعلمات)، والتعديل للمديرة العامة
+create policy schools_read on public.schools for select to anon, authenticated using (true);
+create policy schools_admin on public.schools for all to authenticated using (public.is_admin()) with check (public.is_admin());
+
+create policy classes_read on public.classes for select to authenticated using (public.is_admin() or school_id = public.my_school());
+create policy classes_write on public.classes for all to authenticated
+  using (public.is_admin() or (public.is_staff() and school_id = public.my_school()))
+  with check (public.is_admin() or (public.is_staff() and school_id = public.my_school()));
+
+create policy profiles_read on public.profiles for select to authenticated
+  using (id = auth.uid() or public.is_admin() or school_id = public.my_school());
+create policy profiles_update on public.profiles for update to authenticated
+  using (public.is_admin() or (public.is_staff() and school_id = public.my_school() and role = 'student'))
+  with check (public.is_admin() or (school_id = public.my_school() and role = 'student'));
+create policy profiles_delete on public.profiles for delete to authenticated
+  using (public.is_admin() or (public.is_staff() and school_id = public.my_school() and role = 'student'));
+
+create policy codes_staff on public.student_codes for all to authenticated
+  using (public.is_admin() or (public.is_staff() and exists (select 1 from public.profiles p where p.id = student_id and p.school_id = public.my_school())))
+  with check (public.is_admin() or (public.is_staff() and exists (select 1 from public.profiles p where p.id = student_id and p.school_id = public.my_school())));
+
+create policy lists_read on public.word_lists for select to authenticated using (public.is_admin() or school_id = public.my_school());
+create policy lists_write on public.word_lists for all to authenticated
+  using (public.is_admin() or (public.is_staff() and school_id = public.my_school()))
+  with check (public.is_admin() or (public.is_staff() and school_id = public.my_school()));
+
+create policy acts_read on public.activities for select to authenticated using (public.is_admin() or school_id = public.my_school());
+create policy acts_write on public.activities for all to authenticated
+  using (public.is_admin() or (public.is_staff() and school_id = public.my_school()))
+  with check (public.is_admin() or (public.is_staff() and school_id = public.my_school()));
+
+create policy attempts_read on public.attempts for select to authenticated
+  using (student_id = auth.uid() or public.is_admin() or (public.is_staff() and school_id = public.my_school()));
+create policy attempts_insert on public.attempts for insert to authenticated with check (student_id = auth.uid());
+
+create policy points_read on public.points_log for select to authenticated
+  using (student_id = auth.uid() or public.is_admin() or (public.is_staff() and school_id = public.my_school()));
+create policy points_bonus on public.points_log for insert to authenticated
+  with check (public.is_admin() or (public.is_staff() and school_id = public.my_school()));
+
+create policy rec_read on public.recordings for select to authenticated
+  using (student_id = auth.uid() or public.is_admin() or (public.is_staff() and school_id = public.my_school()));
+create policy rec_insert on public.recordings for insert to authenticated with check (student_id = auth.uid());
+create policy rec_review on public.recordings for update to authenticated
+  using (public.is_admin() or (public.is_staff() and school_id = public.my_school()));
+create policy rec_delete on public.recordings for delete to authenticated
+  using (student_id = auth.uid() or public.is_admin() or (public.is_staff() and school_id = public.my_school()));
+
+create policy msg_read on public.messages for select to authenticated
+  using (from_id = auth.uid() or to_id = auth.uid() or public.is_admin()
+         or (to_id is null and (class_id = public.my_class() or (public.is_staff() and school_id = public.my_school()))));
+create policy msg_insert on public.messages for insert to authenticated
+  with check (from_id = auth.uid() and (
+    (to_id is null and public.is_staff())
+    or exists (select 1 from public.profiles p where p.id = to_id
+               and (p.school_id = public.my_school() or p.role = 'admin')
+               and (public.is_staff() or p.role in ('teacher','admin')))));
+create policy msg_delete on public.messages for delete to authenticated using (from_id = auth.uid() or public.is_admin());
+
+create policy proj_read on public.projects for select to authenticated using (public.is_admin() or school_id = public.my_school());
+create policy proj_insert on public.projects for insert to authenticated with check (student_id = auth.uid());
+create policy proj_update on public.projects for update to authenticated
+  using (public.is_admin() or (public.is_staff() and school_id = public.my_school()));
+create policy proj_delete on public.projects for delete to authenticated
+  using (student_id = auth.uid() or public.is_admin() or (public.is_staff() and school_id = public.my_school()));
+
+create policy likes_read on public.project_likes for select to authenticated using (true);
+create policy likes_own on public.project_likes for insert to authenticated with check (user_id = auth.uid());
+create policy likes_del on public.project_likes for delete to authenticated using (user_id = auth.uid());
+
+create policy saved_own on public.saved_words for all to authenticated
+  using (student_id = auth.uid()) with check (student_id = auth.uid());
+
+-- ---------- تخزين الملفات (صوت وصور) ----------
+insert into storage.buckets (id, name, public, file_size_limit)
+values ('media', 'media', false, 10485760)
+on conflict (id) do nothing;
+
+drop policy if exists "ew media read" on storage.objects;
+drop policy if exists "ew media upload" on storage.objects;
+drop policy if exists "ew media delete" on storage.objects;
+create policy "ew media read" on storage.objects for select to authenticated
+  using (bucket_id = 'media' and ((storage.foldername(name))[1] = public.my_school()::text or public.is_admin()));
+create policy "ew media upload" on storage.objects for insert to authenticated
+  with check (bucket_id = 'media'
+              and (storage.foldername(name))[1] = public.my_school()::text
+              and (storage.foldername(name))[2] = auth.uid()::text);
+create policy "ew media delete" on storage.objects for delete to authenticated
+  using (bucket_id = 'media' and (storage.foldername(name))[2] = auth.uid()::text);
+
+-- =====================================================================
+--  بعد التشغيل: أنشئي مدرستك الأولى واجعلي حسابك مديرة عامة
+--  (سجّلي أولاً كمعلمة من الموقع، ثم شغّلي هذين السطرين بعد تعديل البريد):
+--
+--  insert into public.schools (name) values ('متوسطة أم المؤمنين عائشة بنت أبي بكر');
+--  update public.profiles set role = 'admin',
+--         school_id = (select id from public.schools order by created_at limit 1)
+--   where id = (select id from auth.users where email = 'your-email@example.com');
+-- =====================================================================

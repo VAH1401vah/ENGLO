@@ -1,0 +1,120 @@
+// لوحة الشرف + الرسائل + معرض المشاريع (مشتركة بين الطالبات والمعلمات)
+import { db } from './db.js';
+import { $, $$, esc, toast, empty, fmtDate, modal, confirmBox, hydrateMedia, compressImage, weekStart } from './ui.js';
+import { state, isStaff, className, onLeave, recordModal } from './core.js';
+
+export async function viewRank(v) {
+  const staff = isStaff(state.me);
+  let scope = staff ? (state.classes[0]?.id || '') : state.me.class_id, period = 'week';
+  v.innerHTML = `<h2 class="page-title">🏆 لوحة الشرف</h2>
+    <div class="seg" data-period><button data-v="week" class="on">هذا الأسبوع</button><button data-v="all">كل الوقت</button></div>
+    <div class="seg" data-scope><button data-v="class" class="on">${staff ? '' : 'فصلي'}</button><button data-v="school">المدرسة</button></div>
+    ${staff ? `<select class="input" data-cls>${state.classes.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>` : ''}
+    <div class="board"></div>`;
+  let useSchool = false;
+  if (staff) $('[data-scope] [data-v=class]', v).textContent = 'الفصل';
+  const draw = async () => {
+    const b = $('.board', v); b.innerHTML = '<div class="loading"><div class="spin"></div></div>';
+    const rows = (await db.leaderboard({ school_id: state.schoolId, class_id: useSchool ? null : scope, since: period === 'week' ? weekStart() : null })).filter(r => r.points > 0 || period === 'all');
+    if (!rows.length) return b.innerHTML = empty('🌱', 'لا توجد نقاط بعد — كوني الأولى!');
+    const top = rows.slice(0, 3); const order = [top[1], top[0], top[2]];
+    b.innerHTML = `${period === 'week' && rows[0]?.points ? `<div class="star-week">👑 بطلة الأسبوع: <b>${esc(rows[0].full_name)}</b></div>` : ''}
+      <div class="podium">${order.map((r, i) => r ? `<div class="pod p${[2, 1, 3][i]} ${r.student_id === state.me.id ? 'me' : ''}"><div class="medal">${['🥈', '🥇', '🥉'][i]}</div><b>${esc(r.full_name)}</b><span>${r.points}</span><div class="stand"></div></div>` : '<div class="pod empty"></div>').join('')}</div>
+      <ol class="rank-list" start="4">${rows.slice(3).map(r => `<li class="${r.student_id === state.me.id ? 'me' : ''}"><span>${esc(r.full_name)} ${useSchool ? `<small class="muted">${esc(className(r.class_id))}</small>` : ''}</span><b>${r.points}</b></li>`).join('')}</ol>`;
+  };
+  $$('[data-period] button', v).forEach(b => b.onclick = () => { $$('[data-period] button', v).forEach(x => x.classList.toggle('on', x === b)); period = b.dataset.v; draw(); });
+  $$('[data-scope] button', v).forEach(b => b.onclick = () => { $$('[data-scope] button', v).forEach(x => x.classList.toggle('on', x === b)); useSchool = b.dataset.v === 'school'; draw(); });
+  const sel = $('[data-cls]', v); if (sel) sel.onchange = () => { scope = sel.value; draw(); };
+  draw();
+}
+
+// ===================== الرسائل =====================
+export async function viewMessages(v, { with: withId } = {}) {
+  const me = state.me; const staff = isStaff(me);
+  const people = await db.listProfiles({ school_id: state.schoolId });
+  const byId = Object.fromEntries(people.map(p => [p.id, p]));
+  const teachers = people.filter(p => p.role === 'teacher' || p.role === 'admin');
+  const contacts = staff
+    ? [...state.classes.map(c => ({ key: 'class:' + c.id, name: '📢 إعلان لفصل ' + c.name, class_id: c.id })),
+       ...people.filter(p => p.role === 'student').map(p => ({ key: p.id, name: p.full_name, sub: className(p.class_id) })),
+       ...teachers.filter(t => t.id !== me.id).map(t => ({ key: t.id, name: '👩‍🏫 ' + t.full_name }))]
+    : [{ key: 'class:' + me.class_id, name: '📢 إعلانات الفصل', class_id: me.class_id, readonly: true }, ...teachers.map(t => ({ key: t.id, name: '👩‍🏫 ' + t.full_name }))];
+  let msgs = [];
+  const threadOf = m => m.to_id ? (m.from_id === me.id ? m.to_id : m.from_id) : 'class:' + m.class_id;
+  let current = withId || null;
+
+  v.innerHTML = `<h2 class="page-title">💬 الرسائل</h2><div class="chat-layout"><aside class="contacts"><input class="input" placeholder="🔍 بحث" data-q><div class="c-list"></div></aside><section class="thread"></section></div>`;
+  const drawContacts = () => {
+    const q = $('[data-q]', v).value.trim(); const last = {}; msgs.forEach(m => { last[threadOf(m)] = m; });
+    const list = contacts.filter(c => !q || c.name.includes(q)).sort((a, b) => (last[b.key]?.created_at || '').localeCompare(last[a.key]?.created_at || ''));
+    $('.c-list', v).innerHTML = list.map(c => `<button class="contact ${c.key === current ? 'on' : ''}" data-k="${c.key}"><b>${esc(c.name)}</b>
+      <small>${last[c.key] ? esc((last[c.key].body || '🎙️ رسالة صوتية').slice(0, 40)) : esc(c.sub || '')}</small></button>`).join('');
+    $$('.contact', v).forEach(b => b.onclick = () => { current = b.dataset.k; v.querySelector('.chat-layout').classList.add('open'); drawContacts(); drawThread(); });
+  };
+  const drawThread = () => {
+    const t = $('.thread', v); const c = contacts.find(x => x.key === current);
+    if (!c) return t.innerHTML = empty('💬', 'اختاري محادثة');
+    const list = msgs.filter(m => threadOf(m) === current);
+    t.innerHTML = `<div class="t-head"><button class="btn-icon back-btn" data-back>→</button><b>${esc(c.name)}</b></div><div class="t-body">${list.map(m => `
+      <div class="bubble ${m.from_id === me.id ? 'mine' : ''}">${m.from_id !== me.id && !m.to_id ? `<small class="who">${esc(byId[m.from_id]?.full_name || '')}</small>` : ''}
+      ${m.body ? `<div>${esc(m.body)}</div>` : ''}${m.audio_path ? `<audio controls preload="none" data-path="${esc(m.audio_path)}"></audio>` : ''}<time>${fmtDate(m.created_at, true)}</time></div>`).join('') || '<p class="muted center">ابدئي المحادثة 👋</p>'}</div>
+      ${c.readonly && !staff ? '' : `<div class="t-input"><button class="btn-icon" data-mic title="رسالة صوتية">🎙️</button><input class="input" placeholder="اكتبي رسالة…" data-msg><button class="btn" data-send>إرسال</button></div>`}`;
+    const body = $('.t-body', t); body.scrollTop = body.scrollHeight; hydrateMedia(t);
+    $('[data-back]', t).onclick = () => v.querySelector('.chat-layout').classList.remove('open');
+    const target = c.class_id ? { class_id: c.class_id, to_id: null } : { to_id: c.key, class_id: null };
+    const inp = $('[data-msg]', t); if (!inp) return;
+    const send = async () => { const body = inp.value.trim(); if (!body) return; inp.value = ''; try { msgs.push(await db.sendMessage({ ...target, body })); drawThread(); drawContacts(); } catch (e) { toast(e.message, 'err'); } };
+    $('[data-send]', t).onclick = send; inp.onkeydown = e => { if (e.key === 'Enter') send(); };
+    $('[data-mic]', t).onclick = () => recordModal({ title: 'رسالة صوتية', onSend: async blob => { msgs.push(await db.sendMessage({ ...target, blob })); drawThread(); } });
+  };
+  $('[data-q]', v).oninput = drawContacts;
+  const load = async () => { const n = await db.listMessages(); const changed = n.length !== msgs.length; msgs = n; if (changed) { drawContacts(); if (current && !$('.t-input input', v)?.value) drawThread(); } };
+  await load(); if (current) v.querySelector('.chat-layout').classList.add('open'); drawThread();
+  const h = setInterval(load, 8000); onLeave(() => clearInterval(h));
+}
+
+// ===================== المشاريع (معرض صور) =====================
+export async function viewProjects(v) {
+  const me = state.me; const staff = isStaff(me);
+  const [projects, people] = await Promise.all([db.listProjects({ school_id: state.schoolId }), db.listProfiles({ school_id: state.schoolId })]);
+  const name = id => people.find(p => p.id === id)?.full_name || '';
+  let filter = 'all';
+  v.innerHTML = `<div class="row between"><h2 class="page-title">🖼️ معرض المشاريع</h2>${staff ? '' : '<button class="btn" data-add>＋ مشروع جديد</button>'}</div>
+    <div class="seg" data-f><button data-v="all" class="on">الكل</button><button data-v="mine">${staff ? 'تحتاج تعليق' : 'مشاريعي'}</button></div><div class="gallery"></div>`;
+  const draw = () => {
+    const list = projects.filter(p => filter === 'all' || (staff ? !p.teacher_comment : p.student_id === me.id));
+    $('.gallery', v).innerHTML = list.map(p => `<button class="g-item" data-id="${p.id}"><img data-path="${esc(p.image_path)}" alt="${esc(p.title)}" loading="lazy">
+      <div class="g-cap"><b>${esc(p.title)}</b><small>${esc(name(p.student_id))}</small><span>❤️ ${p.likes}${p.teacher_comment ? ' • 💬' : ''}</span></div></button>`).join('')
+      || empty('🎨', staff ? 'لا توجد مشاريع' : 'انشري أول مشروع لك واحصلي على 20 نقطة!');
+    hydrateMedia(v);
+    $$('.g-item', v).forEach(b => b.onclick = () => open(projects.find(p => p.id === b.dataset.id)));
+  };
+  const open = (p) => {
+    const can = staff || p.student_id === me.id;
+    const m = modal(`<img class="p-img" data-path="${esc(p.image_path)}"><h3>${esc(p.title)}</h3><p class="muted">${esc(name(p.student_id))} • ${esc(className(p.class_id))} • ${fmtDate(p.created_at)}</p>
+      ${p.description ? `<p>${esc(p.description)}</p>` : ''}
+      <div class="row"><button class="btn ghost like ${p.liked ? 'on' : ''}" data-like>${p.liked ? '❤️' : '🤍'} ${p.likes}</button>${can ? '<button class="btn ghost danger-t" data-del>🗑️ حذف</button>' : ''}</div>
+      ${p.teacher_comment ? `<div class="t-comment">👩‍🏫 ${esc(p.teacher_comment)}</div>` : ''}
+      ${staff ? `<textarea class="input" rows="2" placeholder="تعليق المعلمة…" data-c>${esc(p.teacher_comment || '')}</textarea><button class="btn" data-save>حفظ التعليق</button>` : ''}`, { wide: true });
+    hydrateMedia(m.el);
+    $('[data-like]', m.el).onclick = async (e) => { await db.toggleLike(p.id); p.liked = !p.liked; p.likes += p.liked ? 1 : -1; e.currentTarget.innerHTML = `${p.liked ? '❤️' : '🤍'} ${p.likes}`; draw(); };
+    const del = $('[data-del]', m.el); if (del) del.onclick = async () => { if (!await confirmBox('حذف المشروع؟', 'حذف')) return; await db.deleteProject(p.id); projects.splice(projects.indexOf(p), 1); m.close(); draw(); };
+    const sv = $('[data-save]', m.el); if (sv) sv.onclick = async () => { p.teacher_comment = $('[data-c]', m.el).value.trim(); await db.commentProject(p.id, p.teacher_comment); toast('تم الحفظ', 'ok'); m.close(); draw(); };
+  };
+  $$('[data-f] button', v).forEach(b => b.onclick = () => { $$('[data-f] button', v).forEach(x => x.classList.toggle('on', x === b)); filter = b.dataset.v; draw(); });
+  const add = $('[data-add]', v);
+  if (add) add.onclick = () => {
+    const m = modal(`<h3>🎨 مشروع جديد</h3><label class="drop"><input type="file" accept="image/*" hidden data-file><img class="preview hidden"><span>📷 اختاري صورة المشروع</span></label>
+      <input class="input" placeholder="عنوان المشروع" data-t maxlength="80"><textarea class="input" rows="3" placeholder="وصف قصير (اختياري) — يمكن بالإنجليزية!" data-d maxlength="500"></textarea>
+      <button class="btn big" data-up>نشر المشروع 🚀</button>`);
+    let blob = null;
+    $('[data-file]', m.el).onchange = async (e) => { const f = e.target.files[0]; if (!f) return; try { blob = await compressImage(f); const pv = $('.preview', m.el); pv.src = URL.createObjectURL(blob); pv.classList.remove('hidden'); $('.drop span', m.el).textContent = 'تغيير الصورة'; } catch (er) { toast(er.message, 'err'); } };
+    $('[data-up]', m.el).onclick = async (e) => {
+      const title = $('[data-t]', m.el).value.trim(); if (!blob) return toast('اختاري صورة', 'err'); if (!title) return toast('اكتبي عنواناً', 'err');
+      e.target.disabled = true; e.target.textContent = 'جارٍ الرفع…';
+      try { const p = await db.addProject({ title, description: $('[data-d]', m.el).value.trim(), blob }); projects.unshift({ ...p, likes: 0, liked: false }); state.me = await db.getSession(); m.close(); draw(); toast('تم النشر! +20 نقطة 🎉', 'ok'); }
+      catch (er) { toast(er.message, 'err'); e.target.disabled = false; e.target.textContent = 'نشر المشروع 🚀'; }
+    };
+  };
+  draw();
+}
