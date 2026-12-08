@@ -629,6 +629,14 @@ grant select on public.schools to anon;
 grant select, insert, update, delete on all tables in schema public to authenticated;
 grant execute on all functions in schema public to authenticated;
 
+-- منح صلاحيات الوصول لجداول Englo (الحماية الفعلية تبقى عبر RLS)
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant select on public.schools, public.classes, public.units, public.word_lists to anon;
+grant execute on all functions in schema public to anon, authenticated;
+alter default privileges in schema public grant select, insert, update, delete on tables to authenticated;
+alter default privileges in schema public grant execute on functions to anon, authenticated;
+
 -- ---------- تخزين الملفات (صوت وصور) ----------
 insert into storage.buckets (id, name, public, file_size_limit)
 values ('media', 'media', false, 10485760)

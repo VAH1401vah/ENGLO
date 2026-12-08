@@ -73,3 +73,20 @@ export async function printLoginCards(students, codes, { school = '', classLabel
   pa.querySelectorAll('.qr').forEach(el => new window.QRCode(el, { text: el.dataset.url, width: 110, height: 110, correctLevel: window.QRCode.CorrectLevel.M }));
   setTimeout(() => window.print(), 700);
 }
+
+// طباعة نموذج اختبار كورقة عمل ورقية + مفتاح الإجابة في صفحة منفصلة
+export function printExam(list, { school = '', answers = false } = {}) {
+  const ex = list.extras || {}; let n = 0; const key = [];
+  const L = 'abcd';
+  const q = (x) => { n++; const opts = shuffle([...new Set(x.options)]); key.push(`${n}- ${L[opts.indexOf(x.answer)] || ''}) ${esc(x.answer)}`);
+    return `<div class="q"><b>${n}.</b> ${esc(x.q)}<div class="opts">${opts.map((o, i) => `<span>${L[i]}) ${esc(o)}</span>`).join('')}</div></div>`; };
+  const sec = (title, body) => body ? `<div class="ws-sec"><h3>${title}</h3>${body}</div>` : '';
+  const by = s => (ex.questions || []).filter(x => x.skill === s).map(q).join('');
+  const head = `<div class="ws-head"><span class="ws-logo">${esc(CONFIG.APP_NAME)}</span><span>${esc(school)}</span><span>Name: ____________ Class: ______</span></div>
+    <h2 class="ws-title">${esc(list.title.replace(/^🎯\s*/, ''))}</h2>`;
+  const reading = (ex.reading || []).map(r => `<div class="passage-p">${esc(r.passage)}</div>${r.questions.map(q).join('')}`).join('');
+  const body = [sec('I. Reading Comprehension', reading), sec('II. Grammar', by('grammar')), sec('III. Vocabulary', by('vocabulary')), sec('IV. Orthography', by('spelling')),
+    sec('V. Guided Composition', (ex.writing || []).map(w => `<p>${esc(w)}</p>`).join('') + (ex.writing?.length ? `<div class="lines">${'<div></div>'.repeat(7)}</div>` : ''))].join('');
+  doPrint(`<div class="ws ex-p">${head}${body}<div class="ws-foot">Good luck 🌸</div>
+    ${answers ? `<div class="page-break"></div>${head}<h3>Answer Key</h3><div class="ws-grid">${key.map(k => `<div>${k}</div>`).join('')}</div>` : ''}</div>`);
+}

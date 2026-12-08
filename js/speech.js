@@ -1,20 +1,37 @@
 // النطق (Text-to-Speech) والتسجيل الصوتي والمؤثرات
+// نختار أوضح صوت إنجليزي متوفر في الجهاز: الأصوات الطبيعية/المحسّنة أولاً، ونستبعد الأصوات الكرتونية
 let voice = null;
+const NOVELTY = /Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Deranged|Good News|Hysterical|Jester|Organ|Superstar|Trinoids|Whisper|Wobble|Zarvox|Fred|Junior|Ralph|Kathy|Grandma|Grandpa|Eddy|Flo|Reed|Rocko|Sandy|Shelley/i;
+const GOOD = /Ava|Samantha|Allison|Zoe|Susan|Nicky|Evan|Tom|Aria|Jenny|Michelle|Emma|Google US English|Google UK English Female/i;
+function score(v) {
+  let s = 0;
+  if (/^en[-_]US/i.test(v.lang)) s += 30; else if (/^en[-_](GB|AU|CA|IE)/i.test(v.lang)) s += 20; else if (/^en/i.test(v.lang)) s += 10; else return -1;
+  if (/premium|enhanced|natural|neural|online/i.test(v.name)) s += 40;   // أصوات عالية الجودة
+  if (GOOD.test(v.name)) s += 20;
+  if (/Google/i.test(v.name)) s += 10;
+  if (!v.localService) s += 5;                                            // أصوات السحابة أوضح غالباً
+  if (NOVELTY.test(v.name)) s -= 100;
+  return s;
+}
 function pickVoice() {
   if (!('speechSynthesis' in window)) return null;
-  const vs = speechSynthesis.getVoices();
-  voice = vs.find(v => /en-US/i.test(v.lang) && /Samantha|Google US|Aria|Jenny/i.test(v.name))
-    || vs.find(v => /en-US/i.test(v.lang)) || vs.find(v => /^en/i.test(v.lang)) || null;
+  const vs = speechSynthesis.getVoices().filter(v => score(v) > 0).sort((a, b) => score(b) - score(a));
+  voice = vs[0] || null;
   return voice;
 }
-if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.addEventListener?.('voiceschanged', pickVoice); }
 
-export function speak(text, rate = 0.85) {
+export function speak(text, rate) {
   if (!('speechSynthesis' in window) || !text) return;
+  const t = String(text).trim();
+  // كلمة مفردة: أبطأ قليلاً عشان تتضح الحروف، والجمل: سرعة طبيعية مريحة
+  const r = rate ?? (t.split(/\s+/).length <= 2 ? 0.75 : 0.9);
   speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text);
-  u.lang = 'en-US'; u.rate = rate; if (voice || pickVoice()) u.voice = voice;
-  speechSynthesis.speak(u);
+  const u = new SpeechSynthesisUtterance(t);
+  u.lang = (voice || pickVoice())?.lang || 'en-US'; u.rate = r; u.pitch = 1; u.volume = 1;
+  if (voice) u.voice = voice;
+  // سفاري أحياناً يتجاهل النطق مباشرة بعد cancel
+  setTimeout(() => speechSynthesis.speak(u), 60);
 }
 
 export class Recorder {

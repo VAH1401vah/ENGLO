@@ -55,7 +55,7 @@ function mapSvg(stations, current, hrefFor) {
     ${stations.map((s, i) => { const st = s.passed ? 'done' : s.locked ? 'locked' : !s.has ? 'soon' : s.no === current ? 'current' : 'open';
       return `<a class="station ${st}" href="${s.has ? hrefFor(s) : 'javascript:void 0'}" style="left:${pts[i].x / W * 100}%;top:${pts[i].y / H * 100}%">
         <span class="bubble">${s.passed ? '✓' : (s.icon || s.no)}</span>${s.locked && s.has ? '<span class="lock-badge">🔒</span>' : ''}
-        <span class="st-label"><b class="en">Unit ${s.no}</b>${s.title ? `<small>${esc(s.title)}</small>` : ''}${st === 'current' ? '<em>📍 أنتِ هنا</em>' : st === 'soon' ? '<em class="muted">⏳ قريباً</em>' : s.locked && s.has ? '<em class="muted">🔒 التحدي مقفل</em>' : s.passed ? '<em>🏆 اجتزتِها</em>' : ''}</span></a>`; }).join('')}
+        <span class="st-label"><b class="en">Unit ${s.no}</b>${s.title ? `<small><bdi>${esc(s.title)}</bdi></small>` : ''}${st === 'current' ? '<em>📍 أنتِ هنا</em>' : st === 'soon' ? '<em class="muted">⏳ قريباً</em>' : s.locked && s.has ? '<em class="muted">🔒 التحدي مقفل</em>' : s.passed ? '<em>🏆 اجتزتِها</em>' : ''}</span></a>`; }).join('')}
   </div>`;
 }
 
@@ -86,7 +86,7 @@ export async function viewUnit(v, { no, grade: gParam }) {
   const ids = new Set(lists.map(l => l.id)); const uActs = acts.filter(a => ids.has(a.list_id));
   const modes = availableModes(words, extras); const key = `u-${encodeURIComponent(grade)}-${no}`;
   v.innerHTML = `<a class="back" href="${staff ? '#/t/curriculum' : '#/journey'}">→ ${staff ? 'المنهج' : 'الخريطة'}</a>
-    <div class="unit-head"><span class="u-ic">${esc(u.icon || '📘')}</span><div><div class="muted small en">${esc(cur.book)} • Unit ${no}</div><h2>${esc(u.title || 'Unit ' + no)}</h2>
+    <div class="unit-head"><span class="u-ic">${esc(u.icon || '📘')}</span><div><div class="muted small en">${esc(cur.book)} • Unit ${no}</div><h2><bdi>${esc(u.title || 'Unit ' + no)}</bdi></h2>
       <div class="muted small">${esc(grade)} ${credit() ? '• ' + esc(credit()) : ''}</div></div></div>
     ${!lists.length ? empty('⏳', staff ? 'لا يوجد محتوى بعد — أضيفي قائمة أو ملفاً لهذه الوحدة' : 'محتوى هذه الوحدة قيد التجهيز') : `
     <div class="stats small">${[['📖', words.length, 'كلمة'], ['🧠', extras.riddles.length, 'لغز'], ['❓', extras.questions.length, 'سؤال'], ['📝', uActs.length, 'مهمة']].map(([i, n, t]) => `<div class="stat"><span>${i}</span><b>${n}</b><small>${t}</small></div>`).join('')}</div>
@@ -113,7 +113,7 @@ export async function viewCurriculum(v, { g } = {}) {
     <div class="units-grid">${Array.from({ length: cur.units }, (_, i) => i + 1).map(no => { const u = units.find(x => x.no === no) || {}; const ls = lists.filter(l => l.unit_no === no);
       const wc = ls.reduce((a, l) => a + (l.words?.length || 0), 0);
       return `<div class="unit-card ${ls.length ? '' : 'empty'}"><div class="uc-top"><span class="u-ic">${esc(u.icon || '📘')}</span><span class="en muted">Unit ${no}</span><button class="btn-icon sm" data-edit="${no}" title="تعديل الاسم">✏️</button></div>
-        <b>${esc(u.title || 'بدون اسم')}</b><small class="muted">${ls.length ? `${ls.length} قائمة • ${wc} كلمة` : 'لا يوجد محتوى'}</small>
+        <b><bdi>${esc(u.title || 'بدون اسم')}</bdi></b><small class="muted">${ls.length ? `${ls.length} قائمة • ${wc} كلمة` : 'لا يوجد محتوى'}</small>
         <a class="btn sm" href="#/t/unit/${gi}/${no}">فتح الوحدة</a></div>`; }).join('')}</div>`;
   $$('[data-edit]', v).forEach(b => b.onclick = () => {
     const no = +b.dataset.edit; const u = units.find(x => x.no === no) || {};

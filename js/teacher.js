@@ -25,7 +25,7 @@ export async function viewTeacherHome(v) {
       return `<a class="list-card" href="#/t/class/${c.id}"><div class="lc-top"><span class="lc-ic">🏫</span></div><b>${esc(c.name)}</b>
         <div class="muted small">${n.length} طالبة • ${pts} نقطة</div></a>`; }).join('')}</div>`).join('') : empty('🏫', 'أضيفي أول فصل')}
     <h3 class="sec-title">⚡ اختصارات</h3>
-    <div class="tiles-grid">${[['t/announcements', '📢', 'الإعلانات'], ['t/curriculum', '📖', 'المنهج والوحدات'], ['contests', '⚔️', 'مسابقات المدارس'], ['rank/cup', '🏆', 'كأس المدارس'], ['rank/hall', '🎖️', 'قاعة التكريم'], ['t/library', '📚', 'مكتبة المدارس'], ['t/lists', '📚', 'قوائم الكلمات'], ['t/activities', '📝', 'اختبارات ومهام'], ['t/recordings', '🎙️', 'التسجيلات'], ['messages', '💬', 'الرسائل'],
+    <div class="tiles-grid">${[['t/announcements', '📢', 'الإعلانات'], ['t/curriculum', '📖', 'المنهج والوحدات'], ['exams', '🎯', 'نماذج الاختبارات'], ['contests', '⚔️', 'مسابقات المدارس'], ['rank/cup', '🏆', 'كأس المدارس'], ['rank/hall', '🎖️', 'قاعة التكريم'], ['t/library', '📚', 'مكتبة المدارس'], ['t/lists', '📚', 'قوائم الكلمات'], ['t/activities', '📝', 'اختبارات ومهام'], ['t/recordings', '🎙️', 'التسجيلات'], ['messages', '💬', 'الرسائل'],
       ['projects', '🖼️', 'المشاريع'], ['rank', '🏆', 'لوحة الشرف'], ['games', '🎮', 'تجربة الألعاب'], ['help', '❓', 'طريقة الاستخدام']].map(([h, i, t]) => `<a class="tile-link" href="#/${h}"><span>${i}</span>${t}</a>`).join('')}</div>`;
   $('[data-add]', v).onclick = () => {
     const m = modal(`<h3>＋ فصل جديد</h3>

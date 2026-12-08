@@ -12,7 +12,7 @@ export async function viewStudentHome(v) {
   if (isVisitor()) {
     v.innerHTML = `<div class="visitor-bar"><span>👀 أنتِ في وضع الزائرة — النقاط والتقدّم لا تُحفظ</span><a class="btn sm" href="javascript:void 0" data-leave>تسجيل الدخول</a></div>
       ${schoolBanner(state.school)}${await journeyCard()}
-      <div class="tiles-grid">${[['journey', '🗺️', 'خريطة الرحلة'], ['lists', '📚', 'قواميس الكلمات'], ['games', '🎮', 'الألعاب'], ['help', '❓', 'طريقة الاستخدام']]
+      <div class="tiles-grid">${[['journey', '🗺️', 'خريطة الرحلة'], ['exams', '🎯', 'الاستعداد للاختبارات'], ['lists', '📚', 'قواميس الكلمات'], ['games', '🎮', 'الألعاب'], ['help', '❓', 'طريقة الاستخدام']]
         .map(([h, i, t]) => `<a class="tile-link" href="#/${h}"><span>${i}</span>${t}</a>`).join('')}</div>`;
     $('[data-leave]', v).onclick = async () => { await db.logout(); location.hash = '#/login'; location.reload(); };
     return;
@@ -38,7 +38,7 @@ export async function viewStudentHome(v) {
     ${await contestCard()}
     ${await journeyCard()}
     <div class="tiles-grid">
-      ${[['lists', '📚', 'قواميس الكلمات'], ['games', '🎮', 'الألعاب'], ['contests', '⚔️', 'مسابقات المدارس'], ['rank', '🏆', 'لوحة الشرف'], ['mywords', '📒', 'كلماتي'], ['rank/hall', '🎖️', 'قاعة التكريم'],
+      ${[['exams', '🎯', 'الاستعداد للاختبارات'], ['lists', '📚', 'قواميس الكلمات'], ['games', '🎮', 'الألعاب'], ['contests', '⚔️', 'مسابقات المدارس'], ['rank', '🏆', 'لوحة الشرف'], ['mywords', '📒', 'كلماتي'], ['rank/hall', '🎖️', 'قاعة التكريم'],
         ['badges', '🏅', 'أوسمتي وشهاداتي'], ['progress', '📈', 'تقدّمي'], ['projects', '🖼️', 'المشاريع'], ['messages', '💬', 'الرسائل']]
         .map(([h, i, t]) => `<a class="tile-link" href="#/${h}"><span>${i}</span>${t}</a>`).join('')}
     </div>
@@ -61,7 +61,7 @@ export const listCard = l => `<a class="list-card" href="#/list/${l.id}"><div cl
 
 export async function viewLists(v) {
   const me = state.me;
-  const lists = await db.listWordLists({ school_id: state.schoolId, class_id: isStaff(me) ? undefined : me.class_id });
+  const lists = (await db.listWordLists({ school_id: state.schoolId, class_id: isStaff(me) ? undefined : me.class_id })).filter(l => !l.extras?.exam);
   v.innerHTML = `<h2 class="page-title">📚 قواميس الكلمات</h2><div class="cards-grid">${lists.map(listCard).join('') || empty('📭', 'لا توجد قوائم بعد')}</div>`;
 }
 

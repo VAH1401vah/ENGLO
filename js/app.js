@@ -8,19 +8,20 @@ import * as T from './teacher.js';
 import * as X from './social.js';
 import * as C from './curriculum.js';
 import * as K from './contests.js';
+import * as E from './exams.js';
 
 const routes = {
   'login': viewLogin, 'signup': viewSignup, 'help': viewHelp,
   'home': (v) => isStaff(state.me) ? T.viewTeacherHome(v) : S.viewStudentHome(v),
   'lists': S.viewLists, 'list/:id': S.viewList, 'play/:list/:mode': S.viewPlay, 'activity/:id': S.viewActivity,
-  'games': S.viewGames, 'mywords': S.viewMyWords, 'badges': S.viewBadges, 'progress': S.viewProgress, 'progress/:id': S.viewProgress,
+  'games': S.viewGames, 'exams': E.viewExams, 'exam/:id': E.viewExam, 'mywords': S.viewMyWords, 'badges': S.viewBadges, 'progress': S.viewProgress, 'progress/:id': S.viewProgress,
   'rank': X.viewRank, 'rank/:tab': X.viewRank, 'contests': K.viewContests, 'contest/:id': K.viewContest, 't/library': T.viewTLibrary, 'messages': X.viewMessages, 'messages/:with': X.viewMessages, 'projects': X.viewProjects,
   't/class/:id': T.viewClass, 't/lists': T.viewTLists, 't/list/:id': T.viewTListEdit, 't/activities': T.viewTActivities,
   't/recordings': T.viewTRecordings, 't/ai': T.viewTAI, 't/announcements': T.viewTAnnouncements,
   'journey': C.viewJourney, 'unit/:no': C.viewUnit, 't/curriculum': C.viewCurriculum, 't/curriculum/:g': C.viewCurriculum, 't/unit/:g/:no': C.viewTUnit, 'admin': T.viewAdmin,
 };
 const PUBLIC = ['login', 'signup', 'help'];
-const VISITOR_OK = /^(home|journey|unit\/|lists|list\/|play\/|games|help)/;
+const VISITOR_OK = /^(home|journey|unit\/|lists|list\/|play\/|games|exams|exam\/|help)/;
 const STAFF_ONLY = /^(t\/|admin)/;
 
 function match(path) {
