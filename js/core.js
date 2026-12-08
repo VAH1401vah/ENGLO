@@ -6,6 +6,11 @@ import { CONFIG } from './config.js';
 
 export const state = { me: null, schoolId: null, school: null, schools: [], classes: [], cleanups: [] };
 export const isStaff = p => !!p && (p.role === 'teacher' || p.role === 'admin');
+export const isVisitor = () => state.me?.role === 'visitor';
+// شعار Englo: فقاعة حوار فيها Aa (رمز اللغة الإنجليزية)
+export const logo = (size = 32) => `<svg class="logo" width="${size}" height="${size}" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="lg${size}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F06A9B"/><stop offset="1" stop-color="#C2367A"/></linearGradient></defs>
+  <rect x="2" y="2" width="60" height="60" rx="18" fill="url(#lg${size})"/><path d="M14 18h36a5 5 0 0 1 5 5v16a5 5 0 0 1-5 5H30l-9 8v-8h-7a5 5 0 0 1-5-5V23a5 5 0 0 1 5-5z" fill="#fff"/>
+  <text x="32" y="38" text-anchor="middle" font-family="Nunito,Arial Rounded MT Bold,Arial" font-weight="900" font-size="19" fill="#C2367A">Aa</text><circle cx="52" cy="12" r="5" fill="#FDCB6E"/></svg>`;
 export const go = h => { location.hash = '#/' + h; };
 export const onLeave = fn => state.cleanups.push(fn);
 export const className = id => { const c = state.classes.find(c => c.id === id); return c ? (c.grade ? `${c.name} — ${c.grade}` : c.name) : '—'; };
@@ -58,18 +63,18 @@ export async function studentStats(p) {
 // ======== الشهادة ========
 export function drawCertificate({ name, title, line, school, date, icon = '🏅' }) {
   const W = 1600, H = 1130; const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
-  const grad = g.createLinearGradient(0, 0, W, H); grad.addColorStop(0, '#f3f0ff'); grad.addColorStop(1, '#fff7e6');
+  const grad = g.createLinearGradient(0, 0, W, H); grad.addColorStop(0, '#fff0f6'); grad.addColorStop(1, '#fff7e6');
   g.fillStyle = grad; g.fillRect(0, 0, W, H);
-  g.strokeStyle = '#D9622B'; g.lineWidth = 18; g.strokeRect(40, 40, W - 80, H - 80);
+  g.strokeStyle = '#E0457B'; g.lineWidth = 18; g.strokeRect(40, 40, W - 80, H - 80);
   g.strokeStyle = '#fdcb6e'; g.lineWidth = 6; g.strokeRect(78, 78, W - 156, H - 156);
   g.textAlign = 'center'; g.direction = 'rtl';
   const F = (s, w = 700) => `${w} ${s}px Tajawal, "Segoe UI", Tahoma, sans-serif`;
-  g.fillStyle = '#D9622B'; g.font = F(46); g.fillText(school || '', W / 2, 170);
+  g.fillStyle = '#E0457B'; g.font = F(46); g.fillText(school || '', W / 2, 170);
   g.font = F(130, 400); g.fillText(icon, W / 2, 330);
   g.fillStyle = '#2d3436'; g.font = F(86, 800); g.fillText('شهادة إنجاز', W / 2, 450);
   g.direction = 'ltr'; g.fillStyle = '#E8577A'; g.font = '800 44px Nunito, "Segoe UI", sans-serif'; g.fillText('Certificate of Achievement', W / 2, 515); g.direction = 'rtl';
   g.fillStyle = '#636e72'; g.font = F(42, 500); g.fillText('تُمنح هذه الشهادة للطالبة المتميزة', W / 2, 600);
-  g.fillStyle = '#D9622B'; g.font = F(80, 800); g.fillText(name || '', W / 2, 700);
+  g.fillStyle = '#E0457B'; g.font = F(80, 800); g.fillText(name || '', W / 2, 700);
   g.fillStyle = '#2d3436'; g.font = F(46, 700); g.fillText(title || '', W / 2, 790);
   g.fillStyle = '#636e72'; g.font = F(36, 500); g.fillText(line || '', W / 2, 850);
   g.font = F(32, 500); g.fillText(date || new Date().toLocaleDateString('ar-SA-u-ca-gregory'), W / 2 - 450, 1000);

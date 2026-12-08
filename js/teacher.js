@@ -5,8 +5,9 @@ import { state, go, className, level, studentStats, showCertificate, schoolBanne
 import { MODES, availableModes, parseWords, wordsToText } from './activities.js';
 import { printWorksheet, printLoginCards } from './print.js';
 import { speak } from './speech.js';
+import { CONFIG } from './config.js';
 
-export const GRADES = ['الأول المتوسط', 'الثاني المتوسط', 'الثالث المتوسط', 'فصول التربية الفكرية'];
+export const GRADES = (CONFIG.CURRICULUM || []).map(c => c.grade);
 const pct = (a) => a.total ? Math.round(a.score / a.total * 100) : 0;
 
 export async function viewTeacherHome(v) {
@@ -24,7 +25,7 @@ export async function viewTeacherHome(v) {
       return `<a class="list-card" href="#/t/class/${c.id}"><div class="lc-top"><span class="lc-ic">🏫</span></div><b>${esc(c.name)}</b>
         <div class="muted small">${n.length} طالبة • ${pts} نقطة</div></a>`; }).join('')}</div>`).join('') : empty('🏫', 'أضيفي أول فصل')}
     <h3 class="sec-title">⚡ اختصارات</h3>
-    <div class="tiles-grid">${[['t/lists', '📚', 'قوائم الكلمات'], ['t/activities', '📝', 'اختبارات ومهام'], ['t/recordings', '🎙️', 'التسجيلات'], ['messages', '💬', 'الرسائل'],
+    <div class="tiles-grid">${[['t/announcements', '📢', 'الإعلانات'], ['t/curriculum', '📖', 'المنهج والوحدات'], ['t/lists', '📚', 'قوائم الكلمات'], ['t/activities', '📝', 'اختبارات ومهام'], ['t/recordings', '🎙️', 'التسجيلات'], ['messages', '💬', 'الرسائل'],
       ['projects', '🖼️', 'المشاريع'], ['rank', '🏆', 'لوحة الشرف'], ['games', '🎮', 'تجربة الألعاب'], ['help', '❓', 'طريقة الاستخدام']].map(([h, i, t]) => `<a class="tile-link" href="#/${h}"><span>${i}</span>${t}</a>`).join('')}</div>`;
   $('[data-add]', v).onclick = () => {
     const m = modal(`<h3>＋ فصل جديد</h3>
@@ -92,7 +93,7 @@ export async function viewTLists(v) {
   const lists = await db.listWordLists({ school_id: state.schoolId });
   v.innerHTML = `<div class="row between"><h2 class="page-title">📚 قوائم الكلمات</h2><div class="row"><a class="btn ai-btn" href="#/t/ai">🤖 من ملف PDF</a><a class="btn ghost" href="#/t/list/new">＋ قائمة يدوية</a></div></div>
     <div class="table-wrap"><table class="tbl"><tr><th>القائمة</th><th>الوحدة</th><th>الفصل</th><th>الكلمات</th><th>الأنشطة المتاحة</th><th></th></tr>
-    ${lists.map(l => `<tr><td><b>${esc(l.title)}</b></td><td>${esc(l.unit || '')}</td><td>${l.class_id ? esc(className(l.class_id)) : 'كل الفصول'}</td><td>${l.words.length}</td>
+    ${lists.map(l => `<tr><td><b>${esc(l.title)}</b></td><td>${l.grade ? `${esc(l.grade)} • <span class="en">Unit ${l.unit_no}</span>` : esc(l.unit || '—')}</td><td>${l.class_id ? esc(className(l.class_id)) : 'كل الفصول'}</td><td>${l.words.length}</td>
       <td>${availableModes(l.words, l.extras).map(m => MODES[m].icon).join(' ')}</td>
       <td class="nowrap"><a class="btn sm ghost" href="#/t/list/${l.id}">✏️</a><a class="btn sm ghost" href="#/list/${l.id}">👁️</a><button class="btn sm ghost" data-ws="${l.id}">🖨️ ورقة عمل</button></td></tr>`).join('')}</table></div>
     ${lists.length ? '' : empty('📚', 'أنشئي أول قائمة كلمات')}`;
@@ -116,13 +117,17 @@ const parseQuestions = t => t.split('\n').map(l => l.split('|').map(x => x.trim(
 
 // draft: قائمة جاهزة من الذكاء الاصطناعي لم تُحفظ بعد
 export async function viewTListEdit(v, { id }, draft = null) {
-  const l = draft || (id === 'new' ? { title: '', unit: '', class_id: null, words: [], extras: {} } : await db.getWordList(id));
+  const l = draft || (id === 'new' ? { title: '', unit: '', class_id: null, words: [], extras: {}, ...(state.listPreset || {}) } : await db.getWordList(id));
+  state.listPreset = null;
   if (!l) return v.innerHTML = empty('🤷', 'غير موجودة');
+  const CURR = CONFIG.CURRICULUM || []; const unitsOf = g => (CURR.find(c => c.grade === g)?.units || 8);
   const isNew = !l.id; const ex = l.extras || {};
   v.innerHTML = `<a class="back" href="#/t/lists">→ القوائم</a><h2 class="page-title">${draft ? '🤖 راجعي ما أنشأه الذكاء الاصطناعي' : isNew ? '＋ قائمة جديدة' : '✏️ تعديل القائمة'}</h2>
     ${draft ? '<p class="box ai-note">✨ هذه نتيجة الذكاء الاصطناعي — راجعيها وعدّلي ما تريدين ثم احفظي. يمكن أن يخطئ أحياناً.</p>' : ''}
     <div class="form-grid"><label>العنوان<input class="input" data-title value="${esc(l.title)}" placeholder="Jobs — المهن"></label>
-    <label>الوحدة / الدرس<input class="input" data-unit value="${esc(l.unit || '')}" placeholder="Unit 1"></label>
+    <label>المرحلة (الكتاب)<select class="input" data-grade><option value="">— بدون —</option>${CURR.map(c => `<option value="${esc(c.grade)}" ${c.grade === l.grade ? 'selected' : ''}>${esc(c.grade)} — ${esc(c.book)}</option>`).join('')}</select></label>
+    <label>الوحدة<select class="input" data-unitno></select></label>
+    <label>اسم الدرس (اختياري)<input class="input" data-unit value="${esc(l.unit || '')}" placeholder="Lesson 1 — Vocabulary"></label>
     <label>لمن؟<select class="input" data-cls><option value="">كل فصول المدرسة</option>${state.classes.map(c => `<option value="${c.id}" ${c.id === l.class_id ? 'selected' : ''}>${esc(className(c.id))}</option>`).join('')}</select></label></div>
     <div class="box"><b>📖 الكلمات</b> — كل كلمة في سطر:<div class="code en" dir="ltr">word | المعنى | A sentence with the word. | Category</div>
       <p class="muted small">الجملة والتصنيف اختياريان: الجملة تفعّل «كلمة في جملة»، والتصنيف (مثل Fruits / Vegetables) يفعّل «التصنيف» و«الكلمة الشاذة». يمكن النسخ من Excel مباشرة.</p>
@@ -136,22 +141,28 @@ export async function viewTListEdit(v, { id }, draft = null) {
     <div class="preview-modes muted small"></div>
     <div class="row"><button class="btn big" data-save>💾 حفظ</button>${!isNew ? '<button class="btn ghost danger-t" data-del>🗑️ حذف القائمة</button>' : ''}</div>`;
   const ta = $('[data-words]', v), tr = $('[data-riddles]', v), tq = $('[data-questions]', v), pv = $('.preview-modes', v);
+  const gSel = $('[data-grade]', v), uSel = $('[data-unitno]', v);
+  const fillUnits = () => { const g = gSel.value; uSel.disabled = !g; uSel.innerHTML = g ? Array.from({ length: unitsOf(g) }, (_, i) => `<option value="${i + 1}" ${l.unit_no === i + 1 ? 'selected' : ''}>Unit ${i + 1}</option>`).join('') : '<option value="">—</option>'; };
+  gSel.onchange = fillUnits; fillUnits();
   const read = () => ({ words: parseWords(ta.value), extras: { riddles: parseRiddles(tr.value), questions: parseQuestions(tq.value) } });
   const upd = () => { const r = read(); pv.innerHTML = `${r.words.length} كلمة • ${r.extras.riddles.length} لغز • ${r.extras.questions.length} سؤال<br>الأنشطة المتاحة: ${availableModes(r.words, r.extras).map(m => MODES[m].icon + ' ' + MODES[m].title).join('، ') || '—'}`; };
   [ta, tr, tq].forEach(x => x.oninput = upd); upd();
   $('[data-save]', v).onclick = async (e) => {
     const { words, extras } = read(); const title = $('[data-title]', v).value.trim();
     if (!title) return toast('اكتبي عنوان القائمة', 'err'); if (words.length < 2) return toast('أضيفي كلمتين على الأقل', 'err');
-    const obj = { ...(isNew ? {} : { id: l.id }), school_id: state.schoolId, title, unit: $('[data-unit]', v).value.trim() || null, class_id: $('[data-cls]', v).value || null, words, extras };
+    const obj = { ...(isNew ? {} : { id: l.id }), school_id: state.schoolId, title, unit: $('[data-unit]', v).value.trim() || null, class_id: $('[data-cls]', v).value || null, words, extras,
+      grade: gSel.value || null, unit_no: gSel.value ? +uSel.value : null };
     e.target.disabled = true;
-    try { await db.saveWordList(obj); toast('تم الحفظ ✅ الألعاب جاهزة للطالبات', 'ok'); go('t/lists'); } catch (er) { toast(er.message, 'err'); e.target.disabled = false; }
+    try { await db.saveWordList(obj); toast('تم الحفظ ✅ الألعاب جاهزة للطالبات', 'ok');
+      if (obj.grade) go(`t/unit/${CURR.findIndex(c => c.grade === obj.grade)}/${obj.unit_no}`); else go('t/lists'); } catch (er) { toast(er.message, 'err'); e.target.disabled = false; }
   };
   const d = $('[data-del]', v); if (d) d.onclick = async () => { if (!await confirmBox('حذف القائمة والمهام المرتبطة بها؟', 'حذف')) return; await db.deleteWordList(l.id); go('t/lists'); };
 }
 
 // ============== الذكاء الاصطناعي: من ملف إلى ألعاب ==============
 export async function viewTAI(v) {
-  v.innerHTML = `<a class="back" href="#/t/lists">→ القوائم</a><h2 class="page-title">🤖 حوّلي ملفك إلى ألعاب</h2>
+  const preset = state.listPreset; state.listPreset = null;
+  v.innerHTML = `<a class="back" href="#/t/lists">→ القوائم</a><h2 class="page-title">🤖 حوّلي ملفك إلى ألعاب</h2>${preset ? `<p class="box ai-note">📍 سيُضاف إلى: ${esc(preset.grade)} — Unit ${preset.unit_no}</p>` : ''}
     <p class="muted">ارفعي ورقة عمل أو اختباراً أو صفحة من الكتاب، وسيستخرج الذكاء الاصطناعي الكلمات ومعانيها وجملاً وتصنيفات، ويصنع ألغازاً وأسئلة. بعدها تتولّد كل الألعاب تلقائياً.</p>
     <label class="drop big-drop"><input type="file" accept="application/pdf,image/*" hidden data-file><span class="drop-ic">📄</span><span data-fname>اختاري ملف PDF أو صورة (حتى 4 ميجا)</span></label>
     <details class="box"><summary>أو الصقي نصاً بدلاً من الملف</summary><textarea class="input en" dir="ltr" rows="6" data-text placeholder="Paste the lesson text or word list here..."></textarea></details>
@@ -171,7 +182,7 @@ export async function viewTAI(v) {
       const r = await db.aiGenerate({ file, text, level: $('[data-level]', v).value, wants }, n => { $('span', pr).textContent = `✨ يكتب الأنشطة… (${n} حرف)`; });
       const words = (r.words || []).filter(w => w.en);
       if (!words.length) throw new Error('لم أجد كلمات إنجليزية في الملف');
-      viewTListEdit(v, { id: 'new' }, { title: r.title || '', unit: r.unit || '', class_id: null, words,
+      viewTListEdit(v, { id: 'new' }, { title: r.title || '', unit: r.unit || '', class_id: null, words, ...(preset || {}),
         extras: { riddles: (r.riddles || []).filter(x => x.clue && x.answer), questions: (r.questions || []).filter(q => q.q && q.answer && (q.options || []).length >= 2) } });
       window.scrollTo(0, 0);
     } catch (er) { toast(er.message, 'err'); e.target.disabled = false; pr.classList.add('hidden'); }
@@ -296,4 +307,26 @@ function schoolForm(sc, onSave) {
     if (!o.name) return toast('اكتبي اسم المدرسة', 'err'); e.target.disabled = true;
     try { await onSave(o); m.close(); toast('تم الحفظ ✅', 'ok'); } catch (er) { toast(er.message, 'err'); e.target.disabled = false; }
   };
+}
+
+// ============== الإعلانات ==============
+export async function viewTAnnouncements(v) {
+  const anns = await db.listAnnouncements({ school_id: state.schoolId });
+  const icons = ['📢', '🎉', '⭐', '📅', '🏆', '📝', '⚠️', '💡'];
+  v.innerHTML = `<div class="row between"><h2 class="page-title">📢 لوحة الإعلانات</h2><button class="btn" data-new>＋ إعلان جديد</button></div>
+    <p class="muted small">تظهر الإعلانات أعلى الصفحة الرئيسية للطالبات (لكل المدرسة أو لفصل محدد).</p>
+    ${anns.map(a => `<div class="ann"><span class="a-ic">${esc(a.icon || '📢')}</span><div class="grow"><b>${esc(a.title)}</b>${a.body ? `<p>${esc(a.body)}</p>` : ''}
+      <small>${a.class_id ? 'فصل ' + esc(className(a.class_id)) : 'كل المدرسة'} • ${fmtDate(a.created_at, true)}</small></div><button class="btn-icon" data-del="${a.id}" title="حذف">🗑️</button></div>`).join('') || empty('📢', 'لا توجد إعلانات بعد')}`;
+  $('[data-new]', v).onclick = () => {
+    const m = modal(`<h3>＋ إعلان جديد</h3><label>العنوان<input class="input" data-t maxlength="100" placeholder="اختبار الوحدة الثانية يوم الأحد"></label>
+      <label>التفاصيل (اختياري)<textarea class="input" rows="3" data-b maxlength="600"></textarea></label>
+      <label>لمن؟<select class="input" data-c><option value="">كل المدرسة</option>${state.classes.map(c => `<option value="${c.id}">${esc(className(c.id))}</option>`).join('')}</select></label>
+      <label>الأيقونة</label><div class="icons">${icons.map((i, k) => `<button type="button" class="ic-pick ${k ? '' : 'on'}" data-i="${i}">${i}</button>`).join('')}</div>
+      <button class="btn big" data-save>نشر الإعلان</button>`);
+    let icon = '📢';
+    $$('[data-i]', m.el).forEach(b => b.onclick = () => { icon = b.dataset.i; $$('[data-i]', m.el).forEach(x => x.classList.toggle('on', x === b)); });
+    $('[data-save]', m.el).onclick = async () => { const title = $('[data-t]', m.el).value.trim(); if (!title) return toast('اكتبي عنوان الإعلان', 'err');
+      try { await db.addAnnouncement({ school_id: state.schoolId, class_id: $('[data-c]', m.el).value || null, title, body: $('[data-b]', m.el).value.trim() || null, icon }); m.close(); toast('تم النشر ✅', 'ok'); viewTAnnouncements(v); } catch (e) { toast(e.message, 'err'); } };
+  };
+  $$('[data-del]', v).forEach(b => b.onclick = async () => { if (!await confirmBox('حذف الإعلان؟', 'حذف')) return; await db.deleteAnnouncement(b.dataset.del); viewTAnnouncements(v); });
 }

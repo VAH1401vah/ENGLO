@@ -47,20 +47,21 @@ function seed() {
     id: uuid(), school_id: school.id, class_id: null, title, unit, created_by: teacher.id, created_at: now(),
     words: lines.map(s => { const [en, ar, sentence, category] = s.split('|').map(x => x.trim()); return { en, ar, sentence, category }; }),
   });
-  const jobs = L('Jobs — المهن', 'Unit 1', [
+  const jobs = L('Jobs — المهن', 'Jobs', [
     'doctor|طبيبة|The doctor works in a hospital.|Health', 'nurse|ممرضة|The nurse helps sick people.|Health',
     'dentist|طبيبة أسنان|I visit the dentist twice a year.|Health', 'teacher|معلمة|My teacher is very kind.|School',
     'student|طالبة|She is a good student.|School', 'librarian|أمينة مكتبة|The librarian gives me books.|School',
     'pilot|طيار|The pilot flies the plane.|Transport', 'driver|سائق|The bus driver drives carefully.|Transport',
     'captain|قبطان|The captain sails the ship.|Transport', 'engineer|مهندسة|The engineer builds bridges.|',
   ]);
-  const food = L('Food — الطعام', 'Unit 2', [
+  const food = L('Food — الطعام', 'Food', [
     'apple|تفاحة|I eat an apple every day.|Fruits', 'banana|موزة|The monkey likes the banana.|Fruits',
     'orange|برتقالة|This orange is sweet.|Fruits', 'carrot|جزرة|A carrot is good for your eyes.|Vegetables',
     'tomato|طماطم|I put a tomato in the salad.|Vegetables', 'potato|بطاطس|My mother cooks a potato soup.|Vegetables',
     'milk|حليب|I drink milk in the morning.|Drinks', 'juice|عصير|Mango juice is my favorite.|Drinks',
     'water|ماء|Drink water every day.|Drinks',
   ]);
+  Object.assign(jobs, { grade: 'الأول المتوسط', unit_no: 1 }); Object.assign(food, { grade: 'الأول المتوسط', unit_no: 2 });
   const act = { id: uuid(), school_id: school.id, class_id: c1.id, list_id: jobs.id, kind: 'test', title: 'اختبار المهن القصير', types: ['meaning', 'sentence', 'match', 'odd'], question_count: 10, due_date: null, created_by: teacher.id, created_at: now() };
   return {
     session: null, schools: [school], classes: [c1, c2],
@@ -69,7 +70,8 @@ function seed() {
       ...studs.map(s => ({ login: s.l, code: s.c, user_id: s.p.id }))],
     word_lists: [jobs, food], activities: [act], attempts: [],
     points_log: studs.map(s => ({ id: uuid(), student_id: s.p.id, school_id: school.id, points: s.p.points, reason: 'نقاط البداية', source: 'bonus', created_at: now() })),
-    recordings: [], projects: [], likes: [], saved: [],
+    recordings: [], projects: [], likes: [], saved: [], units: [],
+    announcements: [{ id: uuid(), school_id: school.id, class_id: null, title: 'مرحباً بكن في Englo ✨', body: 'هذا إعلان تجريبي — المعلمة تكتب الإعلانات من صفحتها.', icon: '📢', created_at: now() }],
     messages: [{ id: uuid(), school_id: school.id, from_id: teacher.id, to_id: null, class_id: c1.id, body: 'أهلاً بكن في Englo ✨ هذه رسالة تجريبية', created_at: now() }],
   };
 }
@@ -140,9 +142,12 @@ function createLocalDB() {
     async updateProfile(id, patch) { const p = S.profiles.find(x => x.id === id); Object.assign(p, patch); save(); return p; },
     async deleteProfile(id) { S.profiles = S.profiles.filter(p => p.id !== id); S.creds = S.creds.filter(c => c.user_id !== id); save(); },
 
-    async listWordLists({ school_id, class_id } = {}) {
-      return S.word_lists.filter(l => (!school_id || l.school_id === school_id) && (!class_id || !l.class_id || l.class_id === class_id)).sort(byDate);
+    async listWordLists({ school_id, class_id, grade } = {}) {
+      return S.word_lists.filter(l => (!school_id || l.school_id === school_id) && (!class_id || !l.class_id || l.class_id === class_id) && (!grade || l.grade === grade)).sort(byDate);
     },
+    async listUnits({ school_id, grade } = {}) { S.units ||= []; return S.units.filter(u => u.school_id === school_id && (!grade || u.grade === grade)); },
+    async saveUnit(u) { S.units ||= []; const i = S.units.findIndex(x => x.school_id === u.school_id && x.grade === u.grade && x.no === u.no);
+      if (i >= 0) S.units[i] = { ...S.units[i], ...u }; else S.units.push({ id: uuid(), ...u }); save(); },
     async getWordList(id) { return S.word_lists.find(l => l.id === id) || null; },
     async saveWordList(l) { const r = upsert(S.word_lists, l); save(); return r; },
     async deleteWordList(id) { S.word_lists = S.word_lists.filter(l => l.id !== id); S.activities = S.activities.filter(a => a.list_id !== id); save(); },
@@ -197,9 +202,9 @@ function createLocalDB() {
       return S.messages.filter(x => x.from_id === m.id || x.to_id === m.id
         || (!x.to_id && (x.class_id === m.class_id || (staff && x.school_id === m.school_id)))).sort((a, b) => a.created_at.localeCompare(b.created_at));
     },
-    async sendMessage({ to_id = null, class_id = null, body = '', blob = null }) {
+    async sendMessage({ to_id = null, class_id = null, body = '', blob = null, as_parent = false }) {
       const m = need(); const audio_path = blob ? await putMedia(blob) : null;
-      const r = { id: uuid(), school_id: m.school_id, from_id: m.id, to_id, class_id, body, audio_path, created_at: now() };
+      const r = { id: uuid(), school_id: m.school_id, from_id: m.id, to_id, class_id, body, audio_path, as_parent, created_at: now() };
       S.messages.push(r); save(); return r;
     },
 
@@ -224,6 +229,10 @@ function createLocalDB() {
     async saveWord({ en, ar }) { const m = need(); if (!S.saved.some(s => s.student_id === m.id && s.en === en)) S.saved.push({ student_id: m.id, en, ar, created_at: now() }); save(); },
     async removeSaved(en) { const m = need(); S.saved = S.saved.filter(s => !(s.student_id === m.id && s.en === en)); save(); },
     async aiGenerate() { throw new Error('الذكاء الاصطناعي يعمل بعد ربط قاعدة البيانات (Supabase)'); },
+    async listAnnouncements({ school_id, class_id } = {}) { S.announcements ||= []; const m = me();
+      return S.announcements.filter(a => a.school_id === school_id && (!a.class_id || !class_id || a.class_id === class_id)).sort(byDate); },
+    async addAnnouncement(o) { S.announcements ||= []; const a = { id: uuid(), icon: '📢', ...o, created_at: now() }; S.announcements.push(a); save(); return a; },
+    async deleteAnnouncement(id) { S.announcements = (S.announcements || []).filter(a => a.id !== id); save(); },
   };
 }
 
@@ -318,11 +327,13 @@ async function createSupabaseDB() {
     async updateProfile(id, patch) { return ok(await sb.from('profiles').update(patch).eq('id', id).select().single()); },
     async deleteProfile(id) { ok(await sb.from('profiles').delete().eq('id', id)); },
 
-    async listWordLists({ school_id, class_id } = {}) {
+    async listWordLists({ school_id, class_id, grade } = {}) {
       let q = sel('word_lists').order('created_at', { ascending: false });
-      if (school_id) q = q.eq('school_id', school_id); if (class_id) q = q.or(`class_id.is.null,class_id.eq.${class_id}`);
+      if (school_id) q = q.eq('school_id', school_id); if (class_id) q = q.or(`class_id.is.null,class_id.eq.${class_id}`); if (grade) q = q.eq('grade', grade);
       return ok(await q);
     },
+    async listUnits({ school_id, grade } = {}) { let q = sel('units').eq('school_id', school_id); if (grade) q = q.eq('grade', grade); return ok(await q); },
+    async saveUnit(u) { ok(await sb.from('units').upsert(u, { onConflict: 'school_id,grade,no' })); },
     async getWordList(id) { return ok(await sel('word_lists').eq('id', id).maybeSingle()); },
     async saveWordList(l) { return ok(await sb.from('word_lists').upsert(l).select().single()); },
     async deleteWordList(id) { ok(await sb.from('word_lists').delete().eq('id', id)); },
@@ -371,10 +382,16 @@ async function createSupabaseDB() {
     },
 
     async listMessages() { return ok(await sel('messages').order('created_at').limit(1000)); },
-    async sendMessage({ to_id = null, class_id = null, body = '', blob = null }) {
+    async sendMessage({ to_id = null, class_id = null, body = '', blob = null, as_parent = false }) {
       const audio_path = blob ? await upload(blob) : null;
-      return ok(await sb.from('messages').insert({ to_id, class_id, body, audio_path, from_id: need().id }).select().single());
+      return ok(await sb.from('messages').insert({ to_id, class_id, body, audio_path, as_parent, from_id: need().id }).select().single());
     },
+    async listAnnouncements({ school_id, class_id } = {}) {
+      let q = sel('announcements').eq('school_id', school_id).order('created_at', { ascending: false }).limit(30);
+      if (class_id) q = q.or(`class_id.is.null,class_id.eq.${class_id}`); return ok(await q);
+    },
+    async addAnnouncement(o) { return ok(await sb.from('announcements').insert(o).select().single()); },
+    async deleteAnnouncement(id) { ok(await sb.from('announcements').delete().eq('id', id)); },
 
     async listProjects({ school_id }) {
       const m = need();
@@ -422,4 +439,16 @@ async function createSupabaseDB() {
       try { return JSON.parse(j); } catch { throw new Error('لم أفهم رد الذكاء الاصطناعي، أعيدي المحاولة'); }
     },
   };
+}
+
+// ===== وضع الزائرة: قراءة فقط، لا شيء يُحفظ =====
+export function enableVisitor(profile) {
+  const noop = async () => {}; const none = async () => [];
+  Object.assign(db, {
+    visitor: true, getSession: async () => profile, logout: async () => { localStorage.removeItem('englo_visitor'); },
+    listAttempts: none, listSaved: none, listRecordings: none, listMessages: none, listProjects: none, listPointsLog: none, listAnnouncements: none,
+    listActivities: none, listProfiles: none, getCodes: async () => ({}),
+    addAttempt: async () => ({ points: 0 }), saveWord: noop, removeSaved: noop,
+    leaderboard: none,
+  });
 }

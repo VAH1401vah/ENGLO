@@ -33,7 +33,7 @@ export async function viewMessages(v, { with: withId } = {}) {
   const me = state.me; const staff = isStaff(me);
   const people = await db.listProfiles({ school_id: state.schoolId });
   const byId = Object.fromEntries(people.map(p => [p.id, p]));
-  const teachers = people.filter(p => p.role === 'teacher' || p.role === 'admin');
+  const teachers = people.filter(p => p.role === 'teacher' || p.role === 'admin').sort((a, b) => (a.role === 'admin') - (b.role === 'admin'));
   const contacts = staff
     ? [...state.classes.map(c => ({ key: 'class:' + c.id, name: '📢 إعلان لفصل ' + c.name, class_id: c.id })),
        ...people.filter(p => p.role === 'student').map(p => ({ key: p.id, name: p.full_name, sub: className(p.class_id) })),
@@ -41,14 +41,15 @@ export async function viewMessages(v, { with: withId } = {}) {
     : [{ key: 'class:' + me.class_id, name: '📢 إعلانات الفصل', class_id: me.class_id, readonly: true }, ...teachers.map(t => ({ key: t.id, name: '👩‍🏫 ' + t.full_name }))];
   let msgs = [];
   const threadOf = m => m.to_id ? (m.from_id === me.id ? m.to_id : m.from_id) : 'class:' + m.class_id;
-  let current = withId || null;
+  let parentMode = withId === 'parent'; let current = parentMode ? null : (withId || null);
+  if (parentMode && !staff) current = teachers[0]?.id || null;
 
   v.innerHTML = `<h2 class="page-title">💬 الرسائل</h2><div class="chat-layout"><aside class="contacts"><input class="input" placeholder="🔍 بحث" data-q><div class="c-list"></div></aside><section class="thread"></section></div>`;
   const drawContacts = () => {
     const q = $('[data-q]', v).value.trim(); const last = {}; msgs.forEach(m => { last[threadOf(m)] = m; });
     const list = contacts.filter(c => !q || c.name.includes(q)).sort((a, b) => (last[b.key]?.created_at || '').localeCompare(last[a.key]?.created_at || ''));
     $('.c-list', v).innerHTML = list.map(c => `<button class="contact ${c.key === current ? 'on' : ''}" data-k="${c.key}"><b>${esc(c.name)}</b>
-      <small>${last[c.key] ? esc((last[c.key].body || '🎙️ رسالة صوتية').slice(0, 40)) : esc(c.sub || '')}</small></button>`).join('');
+      <small>${last[c.key] ? (last[c.key].as_parent ? '👨‍👩‍👧 ' : '') + esc((last[c.key].body || '🎙️ رسالة صوتية').slice(0, 40)) : esc(c.sub || '')}</small></button>`).join('');
     $$('.contact', v).forEach(b => b.onclick = () => { current = b.dataset.k; v.querySelector('.chat-layout').classList.add('open'); drawContacts(); drawThread(); });
   };
   const drawThread = () => {
@@ -56,16 +57,17 @@ export async function viewMessages(v, { with: withId } = {}) {
     if (!c) return t.innerHTML = empty('💬', 'اختاري محادثة');
     const list = msgs.filter(m => threadOf(m) === current);
     t.innerHTML = `<div class="t-head"><button class="btn-icon back-btn" data-back>→</button><b>${esc(c.name)}</b></div><div class="t-body">${list.map(m => `
-      <div class="bubble ${m.from_id === me.id ? 'mine' : ''}">${m.from_id !== me.id && !m.to_id ? `<small class="who">${esc(byId[m.from_id]?.full_name || '')}</small>` : ''}
+      <div class="bubble ${m.from_id === me.id ? 'mine' : ''}">${m.as_parent ? `<small class="who parent">👨‍👩‍👧 ولي أمر ${esc(byId[m.from_id]?.full_name || '')}</small>` : m.from_id !== me.id && !m.to_id ? `<small class="who">${esc(byId[m.from_id]?.full_name || '')}</small>` : ''}
       ${m.body ? `<div>${esc(m.body)}</div>` : ''}${m.audio_path ? `<audio controls preload="none" data-path="${esc(m.audio_path)}"></audio>` : ''}<time>${fmtDate(m.created_at, true)}</time></div>`).join('') || '<p class="muted center">ابدئي المحادثة 👋</p>'}</div>
-      ${c.readonly && !staff ? '' : `<div class="t-input"><button class="btn-icon" data-mic title="رسالة صوتية">🎙️</button><input class="input" placeholder="اكتبي رسالة…" data-msg><button class="btn" data-send>إرسال</button></div>`}`;
+      ${c.readonly && !staff ? '' : `${!staff ? `<label class="parent-toggle"><input type="checkbox" data-parent ${parentMode ? 'checked' : ''}> 👨‍👩‍👧 أكتب بصفتي ولي الأمر</label>` : ''}<div class="t-input"><button class="btn-icon" data-mic title="رسالة صوتية">🎙️</button><input class="input" placeholder="${parentMode ? 'رسالة ولي الأمر للمعلمة…' : 'اكتبي رسالة…'}" data-msg><button class="btn" data-send>إرسال</button></div>`}`;
     const body = $('.t-body', t); body.scrollTop = body.scrollHeight; hydrateMedia(t);
     $('[data-back]', t).onclick = () => v.querySelector('.chat-layout').classList.remove('open');
     const target = c.class_id ? { class_id: c.class_id, to_id: null } : { to_id: c.key, class_id: null };
     const inp = $('[data-msg]', t); if (!inp) return;
-    const send = async () => { const body = inp.value.trim(); if (!body) return; inp.value = ''; try { msgs.push(await db.sendMessage({ ...target, body })); drawThread(); drawContacts(); } catch (e) { toast(e.message, 'err'); } };
+    const pt = $('[data-parent]', t); if (pt) pt.onchange = () => { parentMode = pt.checked; inp.placeholder = parentMode ? 'رسالة ولي الأمر للمعلمة…' : 'اكتبي رسالة…'; };
+    const send = async () => { const body = inp.value.trim(); if (!body) return; inp.value = ''; try { msgs.push(await db.sendMessage({ ...target, body, as_parent: !staff && parentMode })); drawThread(); drawContacts(); } catch (e) { toast(e.message, 'err'); } };
     $('[data-send]', t).onclick = send; inp.onkeydown = e => { if (e.key === 'Enter') send(); };
-    $('[data-mic]', t).onclick = () => recordModal({ title: 'رسالة صوتية', onSend: async blob => { msgs.push(await db.sendMessage({ ...target, blob })); drawThread(); } });
+    $('[data-mic]', t).onclick = () => recordModal({ title: 'رسالة صوتية', onSend: async blob => { msgs.push(await db.sendMessage({ ...target, blob, as_parent: !staff && parentMode })); drawThread(); } });
   };
   $('[data-q]', v).oninput = drawContacts;
   const load = async () => { const n = await db.listMessages(); const changed = n.length !== msgs.length; msgs = n; if (changed) { drawContacts(); if (current && !$('.t-input input', v)?.value) drawThread(); } };

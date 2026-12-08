@@ -1,12 +1,23 @@
 // صفحات الطالبة
 import { db } from './db.js';
 import { $, $$, esc, toast, empty, fmtDate, modal } from './ui.js';
-import { state, go, level, BADGES, studentStats, showCertificate, recordModal, className, isStaff, schoolBanner } from './core.js';
+import { state, go, level, BADGES, studentStats, showCertificate, recordModal, className, isStaff, isVisitor, schoolBanner } from './core.js';
 import { MODES, availableModes, generate, generateMixed, runQuiz } from './activities.js';
+import { unitData, curFor, unitKey, journeyCard, CUR, challengeLocked } from './curriculum.js';
+import { CONFIG } from './config.js';
 import { speak, confetti } from './speech.js';
 
 export async function viewStudentHome(v) {
+  if (isVisitor()) {
+    v.innerHTML = `<div class="visitor-bar"><span>👀 أنتِ في وضع الزائرة — النقاط والتقدّم لا تُحفظ</span><a class="btn sm" href="javascript:void 0" data-leave>تسجيل الدخول</a></div>
+      ${schoolBanner(state.school)}${await journeyCard()}
+      <div class="tiles-grid">${[['journey', '🗺️', 'خريطة الرحلة'], ['lists', '📚', 'قواميس الكلمات'], ['games', '🎮', 'الألعاب'], ['help', '❓', 'طريقة الاستخدام']]
+        .map(([h, i, t]) => `<a class="tile-link" href="#/${h}"><span>${i}</span>${t}</a>`).join('')}</div>`;
+    $('[data-leave]', v).onclick = async () => { await db.logout(); location.hash = '#/login'; location.reload(); };
+    return;
+  }
   const me = state.me = await db.getSession() || state.me;
+  const anns = await db.listAnnouncements({ school_id: me.school_id, class_id: me.class_id }).catch(() => []);
   const [lists, acts, att] = await Promise.all([
     db.listWordLists({ school_id: me.school_id, class_id: me.class_id }),
     db.listActivities({ school_id: me.school_id, class_id: me.class_id }), db.listAttempts({ student_id: me.id }),
@@ -15,6 +26,7 @@ export async function viewStudentHome(v) {
   const doneActs = new Set(att.filter(a => a.activity_id).map(a => a.activity_id));
   const todo = acts.filter(a => !doneActs.has(a.id));
   v.innerHTML = `${schoolBanner(state.school)}
+    ${anns.slice(0, 3).map(a => `<div class="ann"><span class="a-ic">${esc(a.icon || '📢')}</span><div><b>${esc(a.title)}</b>${a.body ? `<p>${esc(a.body)}</p>` : ''}<small>${fmtDate(a.created_at)}</small></div></div>`).join('')}
     <section class="hero">
       <div class="hero-top"><div><div class="muted-l">مرحباً 👋</div><h2>${esc(me.full_name)}</h2><div class="muted-l">${esc(className(me.class_id))}</div></div>
         <div class="lv-badge"><span>${lv.icon}</span><small>${esc(lv.name)}</small></div></div>
@@ -22,11 +34,13 @@ export async function viewStudentHome(v) {
       <div class="lv-bar"><div style="width:${lv.pct}%"></div></div>
       <div class="muted-l small">${lv.next ? `باقي ${lv.next.min - me.points} نقطة للمستوى «${lv.next.name}» ${lv.next.icon}` : 'وصلتِ لأعلى مستوى 👑'}</div>
     </section>
+    ${await journeyCard()}
     <div class="tiles-grid">
       ${[['lists', '📚', 'قواميس الكلمات'], ['games', '🎮', 'الألعاب'], ['mywords', '📒', 'كلماتي'], ['rank', '🏆', 'لوحة الشرف'],
         ['badges', '🏅', 'أوسمتي وشهاداتي'], ['progress', '📈', 'تقدّمي'], ['projects', '🖼️', 'المشاريع'], ['messages', '💬', 'الرسائل']]
         .map(([h, i, t]) => `<a class="tile-link" href="#/${h}"><span>${i}</span>${t}</a>`).join('')}
     </div>
+    <a class="parent-card" href="#/messages/parent"><span class="p-ic">👨‍👩‍👧</span><div class="grow"><b>تواصل ولي الأمر مع المعلمة</b><small>محادثة خاصة مع معلمات اللغة الإنجليزية</small></div><span class="btn sm">فتح المحادثة</span></a>
     <h3 class="sec-title">📝 مهامي ${todo.length ? `<span class="pill">${todo.length}</span>` : ''}</h3>
     ${acts.length ? acts.map(a => actCard(a, doneActs.has(a.id), att)).join('') : empty('🎈', 'لا توجد مهام حالياً — تدرّبي بالألعاب!')}
     <h3 class="sec-title">📚 أحدث القوائم</h3>
@@ -75,7 +89,7 @@ export async function viewList(v, { id }) {
   });
 }
 
-async function playAndSave(v, { questions, list_id = null, activity_id = null, mode, title, back, timeLimit = 0 }) {
+async function playAndSave(v, { questions, list_id = null, activity_id = null, mode, title, back, timeLimit = 0, unitPass = false }) {
   v.classList.add('quiz-mode');
   runQuiz(v, questions, { timeLimit,
     onExit: () => { v.classList.remove('quiz-mode'); location.hash = back; },
@@ -88,21 +102,34 @@ async function playAndSave(v, { questions, list_id = null, activity_id = null, m
       v.innerHTML = `<div class="result"><div class="r-stars">${'⭐'.repeat(stars)}${'☆'.repeat(3 - stars)}</div>
         <h2>${pct >= 90 ? 'ممتاز! 🏆' : pct >= 70 ? 'أحسنتِ! 🎉' : pct >= 40 ? 'جيد، استمري 💪' : 'حاولي مرة أخرى 🌱'}</h2>
         <div class="r-score en">${score} / ${total}</div><div class="r-pct">${pct}%</div>
+        ${unitPass ? (pct >= Math.round((CONFIG.PASS_RATIO || 0.7) * 100) ? '<div class="unlock">🔓 اجتزتِ التحدي! انفتحت المحطة التالية على الخريطة</div>' : `<div class="muted">تحتاجين ${Math.round((CONFIG.PASS_RATIO || 0.7) * 100)}٪ لفتح المحطة التالية — راجعي كلمات الوحدة وحاولي مجدداً 💪</div>`) : ''}
         ${preview ? '<p class="muted">(معاينة معلمة — لا تُحفظ النتيجة)</p>' : pts ? `<div class="r-points">+${pts} نقطة ✨</div>` : score ? '<p class="muted small">النقاط تُحسب مرة واحدة يومياً لكل نشاط</p>' : ''}
-        <div class="row center"><button class="btn ghost" data-again>🔁 مرة أخرى</button><a class="btn" href="${back}">متابعة</a></div></div>`;
+        <div class="row center"><button class="btn ghost" data-again>🔁 مرة أخرى</button><a class="btn" href="${back}">متابعة</a>${unitPass ? '<a class="btn ghost" href="#/journey">🗺️ الخريطة</a>' : ''}</div></div>`;
       $('[data-again]', v).onclick = () => { window.dispatchEvent(new HashChangeEvent('hashchange')); };
     },
   });
 }
 
 export async function viewPlay(v, { list: listId, mode }) {
-  let words, title, list_id = listId, extras = {};
-  if (listId === 'saved') { words = (await db.listSaved()).map(s => ({ en: s.en, ar: s.ar })); title = 'كلماتي'; list_id = null; }
+  let words, title, list_id = listId, extras = {}, back = `#/list/${listId}`;
+  const um = listId.match(/^u-(.*)-(\d+)$/);
+  if (listId === 'saved') { words = (await db.listSaved()).map(s => ({ en: s.en, ar: s.ar })); title = 'كلماتي'; list_id = null; back = '#/mywords'; }
+  else if (um) {
+    const grade = um[1], no = +um[2], cur = curFor(grade); ({ words, extras } = await unitData(grade, no)); list_id = null;
+    title = `Unit ${no}`; const gi = CUR().findIndex(c => c.grade === grade); back = isStaff(state.me) ? `#/t/unit/${gi}/${no}` : `#/unit/${no}`;
+    if (mode === 'unit') {
+      if (await challengeLocked(grade, no)) return v.innerHTML = empty('🔒', 'اجتازي تحدي الوحدة السابقة أولاً');
+      const ok = availableModes(words, extras).filter(m => !['speed', 'memory', 'balloon'].includes(m));
+      const qs = generateMixed(words, ok, 12, extras);
+      if (!qs.length) return v.innerHTML = empty('🧩', 'لا يوجد محتوى كافٍ في هذه الوحدة');
+      return playAndSave(v, { questions: qs, mode: 'unit', title: unitKey(cur, no), back, unitPass: true });
+    }
+  }
   else { const l = await db.getWordList(listId); if (!l) return v.innerHTML = empty('🤷', 'القائمة غير موجودة'); words = l.words; title = l.title; extras = l.extras || {}; }
   const speed = mode === 'speed';
   const qs = generate(words, mode, 10, extras);
   if (!qs.length) return v.innerHTML = empty('🧩', 'هذه القائمة لا تكفي لهذا النوع من الأنشطة');
-  playAndSave(v, { questions: qs, list_id, mode, title: `${MODES[mode]?.title} — ${title}`, back: listId === 'saved' ? '#/mywords' : `#/list/${listId}`, timeLimit: speed ? 60 : 0 });
+  playAndSave(v, { questions: qs, list_id, mode, title: `${MODES[mode]?.title} — ${title}`, back, timeLimit: speed ? 60 : 0 });
 }
 
 export async function viewActivity(v, { id }) {

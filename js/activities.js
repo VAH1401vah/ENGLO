@@ -14,6 +14,10 @@ export const MODES = {
   riddle:   { title: 'الألغاز',          icon: '🧠', desc: 'حلّي اللغز واكتبي الكلمة' },
   quiz:     { title: 'أسئلة الدرس',      icon: '❓', desc: 'أسئلة اختيار من ورقة العمل' },
   speed:    { title: 'مسابقة السرعة',    icon: '⏱️', desc: 'أكبر عدد من الإجابات في 60 ثانية' },
+  memory:   { title: 'بطاقات الذاكرة',   icon: '🃏', desc: 'اقلبي البطاقات وطابقي الكلمة بمعناها' },
+  builder:  { title: 'ابني الجملة',      icon: '🧱', desc: 'رتّبي الكلمات لتكوين جملة صحيحة' },
+  balloon:  { title: 'أنقذي البالونات', icon: '🎈', desc: 'خمّني حروف الكلمة قبل أن تطير البالونات' },
+  truefalse:{ title: 'صح أم خطأ؟',       icon: '✅', desc: 'هل المعنى صحيح؟ قرّري بسرعة' },
 };
 
 const reEsc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -44,6 +48,9 @@ export function availableModes(words, extras = {}) {
   if ((extras?.riddles || []).length >= 1) out.push('riddle');
   if ((extras?.questions || []).length >= 1) out.push('quiz');
   if (n >= 4) out.push('speed');
+  if (words.filter(w => w.ar).length >= 3) out.push('memory', 'truefalse');
+  if (words.filter(w => w.sentence && w.sentence.trim().split(/\s+/).length >= 3).length >= 1) out.push('builder');
+  if (words.filter(w => /^[a-z]{3,12}$/i.test(w.en)).length >= 1) out.push('balloon');
   return out;
 }
 
@@ -81,6 +88,22 @@ export function generate(words, mode, count = 10, extras = {}) {
       options: shuffle([...new Set(q.options || [])]), answer: q.answer, optEn: (q.options || []).every(o => /^[\x00-\x7F]*$/.test(o)) }));
     case 'speed': return shuffle([...generate(words, 'meaning', 15), ...generate(words, 'listen', 8), ...generate(words, 'sentence', 8),
       ...generate(words, 'quiz', 8, extras)]).map(q => ({ ...q, mode: 'speed', title: q.title }));
+    case 'memory': {
+      const boards = Math.max(1, Math.ceil(count / 6)); const out = [];
+      for (let b = 0; b < boards; b++) { const seen = new Set(); const pairs = shuffle(words).filter(w => w.ar && !seen.has(w.ar) && seen.add(w.ar)).slice(0, 6); out.push({ type: 'memory', mode, title: 'اقلبي بطاقتين متطابقتين', pairs }); }
+      return out;
+    }
+    case 'truefalse': return pickN(words.filter(w => w.ar), count).map(w => {
+      const right = Math.random() < 0.5; const other = shuffle(words.filter(x => x.ar && x.ar !== w.ar))[0];
+      const shown = right || !other ? w.ar : other.ar;
+      return { type: 'choice', mode, word: w.en, title: 'هل المعنى صحيح؟', prompt: w.en, promptEn: true, speakText: w.en, sub: shown, options: ['✅ صح', '❌ خطأ'], answer: shown === w.ar ? '✅ صح' : '❌ خطأ', explain: `${w.en} = ${w.ar}`, tf: true };
+    });
+    case 'builder': return pickN(words.filter(w => w.sentence && w.sentence.trim().split(/\s+/).length >= 3), count).map(w => {
+      const parts = w.sentence.trim().replace(/\s+/g, ' ').split(' ');
+      let sh; let k = 0; do { sh = shuffle(parts); } while (sh.join(' ') === parts.join(' ') && k++ < 10);
+      return { type: 'scramble', mode, word: w.en, title: 'رتّبي الكلمات لتكوين الجملة', prompt: w.ar ? `💡 فيها كلمة: ${w.ar}` : '', letters: sh, answer: parts.join(' '), sep: ' ' };
+    });
+    case 'balloon': return pickN(words.filter(w => /^[a-z]{3,12}$/i.test(w.en)), Math.min(count, 6)).map(w => ({ type: 'balloon', mode, word: w.en, title: 'خمّني الكلمة حرفاً حرفاً', prompt: w.ar, answer: w.en.toLowerCase() }));
     case 'odd': {
       const g = groups(words); const big = Object.keys(g).filter(k => g[k].length >= 3); const all = Object.keys(g);
       if (!big.length || all.length < 2) return [];
@@ -102,7 +125,7 @@ export function generateMixed(words, types, count = 10, extras = {}) {
   return shuffle(types.flatMap(t => (t === 'match' || t === 'classify') ? generate(words, t, 5).slice(0, 1) : generate(words, t, per, extras)));
 }
 
-const qTotal = q => q.type === 'match' ? q.pairs.length : q.type === 'classify' ? q.items.length : 1;
+const qTotal = q => (q.type === 'match' || q.type === 'memory') ? q.pairs.length : q.type === 'classify' ? q.items.length : 1;
 
 // ============ المشغّل ============
 export function runQuiz(root, questions, { onFinish, onExit, timeLimit = 0 }) {
@@ -137,8 +160,8 @@ export function runQuiz(root, questions, { onFinish, onExit, timeLimit = 0 }) {
   function choice(q) {
     root.innerHTML = top(q) + `<div class="q-card">
       ${q.speakText ? `<button class="speak-big" data-speak="${esc(q.speakText)}">🔊</button>` : ''}
-      ${q.prompt ? `<div class="q-prompt ${q.promptEn ? 'en' : ''}">${esc(q.prompt)}</div>` : ''}</div>
-      <div class="opts">${q.options.map((o, k) => `<button class="opt ${q.optEn ? 'en' : ''}" data-k="${k}">${esc(o)}</button>`).join('')}</div>
+      ${q.prompt ? `<div class="q-prompt ${q.promptEn ? 'en' : ''}">${esc(q.prompt)}</div>` : ''}${q.sub ? `<div class="q-sub">= ${esc(q.sub)} ؟</div>` : ''}</div>
+      <div class="opts ${q.tf ? 'tf' : ''}">${q.options.map((o, k) => `<button class="opt ${q.optEn ? 'en' : ''}" data-k="${k}">${esc(o)}</button>`).join('')}</div>
       <div class="feedback"></div>`;
     bindCommon(q);
     $$('.opt', root).forEach(b => b.onclick = () => {
@@ -167,15 +190,16 @@ export function runQuiz(root, questions, { onFinish, onExit, timeLimit = 0 }) {
   function scramble(q) {
     let built = []; const used = new Set();
     root.innerHTML = top(q) + `<div class="q-card"><div class="q-prompt">${esc(q.prompt)}</div></div>
-      <div class="built en" dir="ltr"></div><div class="tiles" dir="ltr">${q.letters.map((l, k) => `<button class="tile" data-k="${k}">${esc(l)}</button>`).join('')}</div>
+      <div class="built en ${q.sep ? 'words-mode' : ''}" dir="ltr"></div><div class="tiles ${q.sep ? 'words-mode' : ''}" dir="ltr">${q.letters.map((l, k) => `<button class="tile" data-k="${k}">${esc(l)}</button>`).join('')}</div>
       <div class="row center"><button class="btn ghost" data-undo>↩︎ تراجع</button><button class="btn" data-check>تحقّقي</button></div><div class="feedback"></div>`;
     bindCommon(q);
-    const draw = () => { $('.built', root).innerHTML = q.letters.map((_, k) => `<span class="slot">${built[k] != null ? esc(q.letters[built[k]]) : ''}</span>`).join(''); $$('.tile', root).forEach(t => t.disabled = used.has(+t.dataset.k)); };
+    const draw = () => { $('.built', root).innerHTML = q.sep ? (built.map(k => `<span class="wslot">${esc(q.letters[k])}</span>`).join('') || '<span class="muted">اضغطي الكلمات بالترتيب…</span>')
+      : q.letters.map((_, k) => `<span class="slot">${built[k] != null ? esc(q.letters[built[k]]) : ''}</span>`).join(''); $$('.tile', root).forEach(t => t.disabled = used.has(+t.dataset.k)); };
     draw();
     $$('.tile', root).forEach(t => t.onclick = () => { const k = +t.dataset.k; if (used.has(k)) return; used.add(k); built.push(k); draw(); if (built.length === q.letters.length) check(); });
     $('[data-undo]', root).onclick = () => { const k = built.pop(); used.delete(k); draw(); };
     const check = () => {
-      const word = built.map(k => q.letters[k]).join(''); const right = word === q.answer;
+      const word = built.map(k => q.letters[k]).join(q.sep || ''); const right = q.sep ? norm(word) === norm(q.answer) : word === q.answer;
       $$('button.tile, [data-undo], [data-check]', root).forEach(b => b.disabled = true); speak(q.answer);
       $('.built', root).classList.add(right ? 'right' : 'wrong');
       finish(q, right ? 1 : 0, 1, right ? '' : `<b class="en">${esc(q.answer)}</b>`);
@@ -216,11 +240,42 @@ export function runQuiz(root, questions, { onFinish, onExit, timeLimit = 0 }) {
     });
   }
 
+  function memory(q) {
+    const cards = shuffle(q.pairs.flatMap(w => [{ id: w.en, t: w.en, en: true }, { id: w.en, t: w.ar }])); let open = [], found = 0, miss = 0, lock = false;
+    root.innerHTML = top(q) + `<div class="mem-grid">${cards.map((c, k) => `<button class="mem" data-k="${k}"><span class="front">❓</span><span class="back ${c.en ? 'en' : ''}">${esc(c.t)}</span></button>`).join('')}</div><div class="feedback"></div>`;
+    bindCommon(q);
+    $$('.mem', root).forEach(b => b.onclick = () => {
+      if (lock || b.classList.contains('flip')) return; const c = cards[+b.dataset.k]; b.classList.add('flip'); if (c.en) speak(c.t); open.push(b);
+      if (open.length < 2) return;
+      const [a, d] = open.map(x => cards[+x.dataset.k]);
+      if (a.id === d.id && a.en !== d.en) { open.forEach(x => x.classList.add('done')); open = []; found++; beep(true); if (found === q.pairs.length) finish(q, Math.max(0, q.pairs.length - Math.floor(miss / 2)), q.pairs.length, `<small>محاولات خاطئة: ${miss}</small>`); }
+      else { miss++; lock = true; beep(false); setTimeout(() => { open.forEach(x => x.classList.remove('flip')); open = []; lock = false; }, 850); }
+    });
+  }
+
+  function balloon(q) {
+    const word = q.answer; const guessed = new Set(); let lives = 6;
+    const pool = shuffle([...new Set([...word, ...shuffle('abcdefghijklmnopqrstuvwxyz'.split('').filter(c => !word.includes(c))).slice(0, Math.max(4, 12 - new Set(word).size))])]);
+    root.innerHTML = top(q) + `<div class="q-card"><div class="q-prompt">${esc(q.prompt)}</div><div class="balloons"></div></div>
+      <div class="built en" dir="ltr"></div><div class="tiles keys" dir="ltr">${pool.map(c => `<button class="tile" data-c="${c}">${c}</button>`).join('')}</div><div class="feedback"></div>`;
+    bindCommon(q);
+    const draw = () => { $('.balloons', root).innerHTML = '🎈'.repeat(lives) + '<span class="popped">' + '💨'.repeat(6 - lives) + '</span>';
+      $('.built', root).innerHTML = [...word].map(c => `<span class="slot">${guessed.has(c) ? c : ''}</span>`).join(''); };
+    draw();
+    $$('[data-c]', root).forEach(b => b.onclick = () => {
+      const c = b.dataset.c; b.disabled = true; guessed.add(c);
+      if (word.includes(c)) { beep(true); b.classList.add('ok'); } else { lives--; beep(false); b.classList.add('no'); }
+      draw();
+      const won = [...word].every(x => guessed.has(x));
+      if (won || lives <= 0) { $$('[data-c]', root).forEach(x => x.disabled = true); speak(word); finish(q, won ? 1 : 0, 1, won ? '' : `<b class="en">${esc(word)}</b>`); }
+    });
+  }
+
   function next() {
     if (ended) return;
     if (i >= questions.length) return end();
     const q = questions[i]; window.scrollTo(0, 0);
-    ({ choice, type: typeQ, scramble, match, classify })[q.type](q);
+    ({ choice, type: typeQ, scramble, match, classify, memory, balloon })[q.type](q);
   }
   next();
 }

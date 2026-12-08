@@ -56,6 +56,19 @@ create table if not exists public.word_lists (
 );
 
 alter table public.word_lists add column if not exists extras jsonb not null default '{}';
+alter table public.word_lists add column if not exists grade text;      -- المرحلة (الأول المتوسط ...)
+alter table public.word_lists add column if not exists unit_no int;     -- رقم الوحدة في الكتاب
+
+-- أسماء الوحدات لكل مدرسة ومرحلة
+create table if not exists public.units (
+  id uuid primary key default gen_random_uuid(),
+  school_id uuid not null references public.schools on delete cascade,
+  grade text not null,
+  no int not null,
+  title text,
+  icon text,
+  unique (school_id, grade, no)
+);
 
 create table if not exists public.activities (
   id uuid primary key default gen_random_uuid(),
@@ -120,6 +133,20 @@ create table if not exists public.messages (
   class_id uuid references public.classes on delete cascade,
   body text,
   audio_path text,
+  created_at timestamptz not null default now()
+);
+
+alter table public.messages add column if not exists as_parent boolean not null default false;  -- رسالة من ولي الأمر
+
+-- لوحة الإعلانات
+create table if not exists public.announcements (
+  id uuid primary key default gen_random_uuid(),
+  school_id uuid not null references public.schools on delete cascade,
+  class_id uuid references public.classes on delete cascade,     -- فارغ = لكل المدرسة
+  title text not null,
+  body text,
+  icon text default '📢',
+  created_by uuid references public.profiles on delete set null default auth.uid(),
   created_at timestamptz not null default now()
 );
 
@@ -237,6 +264,7 @@ begin
    where a.student_id = new.student_id and a.mode = new.mode
      and a.list_id is not distinct from new.list_id
      and a.activity_id is not distinct from new.activity_id
+     and a.title is not distinct from new.title
      and a.created_at >= date_trunc('day', now());
   if already > 0 then new.points := 0;
   else new.points := new.score * 5 + case when new.total > 0 and new.score >= 0.7 * new.total then 20 else 0 end;
@@ -341,6 +369,8 @@ alter table public.messages enable row level security;
 alter table public.projects enable row level security;
 alter table public.project_likes enable row level security;
 alter table public.saved_words enable row level security;
+alter table public.units enable row level security;
+alter table public.announcements enable row level security;
 
 do $$ declare r record; begin
   for r in select policyname, tablename from pg_policies where schemaname = 'public' loop
@@ -368,6 +398,21 @@ create policy profiles_delete on public.profiles for delete to authenticated
 create policy codes_staff on public.student_codes for all to authenticated
   using (public.is_admin() or (public.is_staff() and exists (select 1 from public.profiles p where p.id = student_id and p.school_id = public.my_school())))
   with check (public.is_admin() or (public.is_staff() and exists (select 1 from public.profiles p where p.id = student_id and p.school_id = public.my_school())));
+
+create policy units_read on public.units for select to authenticated using (public.is_admin() or school_id = public.my_school());
+-- وضع الزائرة: قراءة المحتوى التعليمي فقط (بدون بيانات الطالبات)
+create policy units_visitor on public.units for select to anon using (true);
+create policy lists_visitor on public.word_lists for select to anon using (true);
+create policy classes_visitor on public.classes for select to anon using (true);
+
+create policy ann_read on public.announcements for select to authenticated
+  using (public.is_admin() or (school_id = public.my_school() and (class_id is null or class_id = public.my_class() or public.is_staff())));
+create policy ann_write on public.announcements for all to authenticated
+  using (public.is_admin() or (public.is_staff() and school_id = public.my_school()))
+  with check (public.is_admin() or (public.is_staff() and school_id = public.my_school()));
+create policy units_write on public.units for all to authenticated
+  using (public.is_admin() or (public.is_staff() and school_id = public.my_school()))
+  with check (public.is_admin() or (public.is_staff() and school_id = public.my_school()));
 
 create policy lists_read on public.word_lists for select to authenticated using (public.is_admin() or school_id = public.my_school());
 create policy lists_write on public.word_lists for all to authenticated

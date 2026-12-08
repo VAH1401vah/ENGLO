@@ -1,11 +1,12 @@
 // نقطة البداية: الموجّه + تسجيل الدخول + الإطار العام
-import { initDB, db } from './db.js';
+import { initDB, db, enableVisitor } from './db.js';
 import { CONFIG } from './config.js';
-import { $, $$, esc, toast, spinner, empty } from './ui.js';
-import { state, isStaff, go, level, schoolInfo } from './core.js';
+import { $, $$, esc, toast, spinner, empty, modal } from './ui.js';
+import { state, isStaff, isVisitor, go, level, schoolInfo, logo } from './core.js';
 import * as S from './student.js';
 import * as T from './teacher.js';
 import * as X from './social.js';
+import * as C from './curriculum.js';
 
 const routes = {
   'login': viewLogin, 'signup': viewSignup, 'help': viewHelp,
@@ -14,9 +15,11 @@ const routes = {
   'games': S.viewGames, 'mywords': S.viewMyWords, 'badges': S.viewBadges, 'progress': S.viewProgress, 'progress/:id': S.viewProgress,
   'rank': X.viewRank, 'messages': X.viewMessages, 'messages/:with': X.viewMessages, 'projects': X.viewProjects,
   't/class/:id': T.viewClass, 't/lists': T.viewTLists, 't/list/:id': T.viewTListEdit, 't/activities': T.viewTActivities,
-  't/recordings': T.viewTRecordings, 't/ai': T.viewTAI, 'admin': T.viewAdmin,
+  't/recordings': T.viewTRecordings, 't/ai': T.viewTAI, 't/announcements': T.viewTAnnouncements,
+  'journey': C.viewJourney, 'unit/:no': C.viewUnit, 't/curriculum': C.viewCurriculum, 't/curriculum/:g': C.viewCurriculum, 't/unit/:g/:no': C.viewTUnit, 'admin': T.viewAdmin,
 };
 const PUBLIC = ['login', 'signup', 'help'];
+const VISITOR_OK = /^(home|journey|unit\/|lists|list\/|play\/|games|help)/;
 const STAFF_ONLY = /^(t\/|admin)/;
 
 function match(path) {
@@ -36,6 +39,7 @@ async function render() {
   if (state.me?.role === 'pending' && path !== 'help') { drawShell(); return viewPending(v); }
   if (state.me && path === 'login') return go('home');
   if (STAFF_ONLY.test(path) && !isStaff(state.me)) return go('home');
+  if (isVisitor() && !VISITOR_OK.test(path)) return go('home');
   if (path === 'admin' && state.me?.role !== 'admin') return go('home');
   const m = match(path); drawShell(m?.pat || path);
   if (!m) { v.innerHTML = empty('🧭', 'الصفحة غير موجودة'); return; }
@@ -48,28 +52,30 @@ function drawShell(active = '') {
   document.body.classList.toggle('logged', !!me);
   if (!me) { top.innerHTML = ''; nav.innerHTML = ''; return; }
   const lv = level(me.points);
-  top.innerHTML = `<a class="brand" href="#/home"><span>✨</span><b>${esc(CONFIG.APP_NAME)}</b></a>
+  top.innerHTML = `<a class="brand" href="#/home">${logo(30)}<b>${esc(CONFIG.APP_NAME)}</b></a>
     <div class="top-mid muted small">${esc(state.school?.name || '')}${db.mode === 'demo' ? ' <span class="pill warn">تجريبي</span>' : ''}</div>
-    <div class="row">${me.role === 'student' ? `<a class="pts-chip" href="#/progress">${lv.icon} ${me.points}</a>` : ''}
+    <div class="row">${me.role === 'student' ? `<a class="pts-chip" href="#/progress">${lv.icon} ${me.points}</a>` : ''}${isVisitor() ? '<span class="pill warn">👀 زائرة</span>' : ''}
       ${me.role === 'admin' ? '<a class="btn-icon" href="#/admin" title="الإدارة">⚙️</a>' : ''}<button class="btn-icon" data-out title="خروج">🚪</button></div>`;
-  $('[data-out]', top).onclick = async () => { await db.logout(); state.me = null; go('login'); };
+  $('[data-out]', top).onclick = async () => { await db.logout(); state.me = null; if (db.visitor) { location.hash = '#/login'; location.reload(); return; } go('login'); };
   if (me.role === 'pending') { nav.innerHTML = ''; return; }
-  const items = isStaff(me)
-    ? [['home', '🏫', 'فصولي'], ['t/lists', '📚', 'القوائم'], ['t/activities', '📝', 'المهام'], ['t/recordings', '🎙️', 'التسجيلات'], ['messages', '💬', 'الرسائل'], ['projects', '🖼️', 'المشاريع']]
-    : [['home', '🏠', 'الرئيسية'], ['lists', '📚', 'الكلمات'], ['games', '🎮', 'الألعاب'], ['rank', '🏆', 'الشرف'], ['messages', '💬', 'الرسائل'], ['projects', '🖼️', 'المشاريع']];
+  const items = isVisitor() ? [['home', '🏠', 'الرئيسية'], ['journey', '🗺️', 'الرحلة'], ['lists', '📚', 'الكلمات'], ['games', '🎮', 'الألعاب']]
+    : isStaff(me)
+    ? [['home', '🏫', 'فصولي'], ['t/curriculum', '📖', 'المنهج'], ['t/activities', '📝', 'المهام'], ['t/recordings', '🎙️', 'التسجيلات'], ['messages', '💬', 'الرسائل'], ['projects', '🖼️', 'المشاريع']]
+    : [['home', '🏠', 'الرئيسية'], ['journey', '🗺️', 'الرحلة'], ['games', '🎮', 'الألعاب'], ['rank', '🏆', 'الشرف'], ['messages', '💬', 'الرسائل'], ['projects', '🖼️', 'المشاريع']];
   const base = active.split('/:')[0];
-  nav.innerHTML = items.map(([h, i, t]) => `<a href="#/${h}" class="${base === h || (h === 'lists' && base === 'list') || (h === 't/lists' && base === 't/list') || (h === 'home' && base === 't/class') ? 'on' : ''}"><span>${i}</span>${t}</a>`).join('');
+  nav.innerHTML = items.map(([h, i, t]) => `<a href="#/${h}" class="${base === h || (h === 'lists' && base === 'list') || (h === 't/curriculum' && /^t\/(unit|list|ai|curriculum)/.test(base)) || (h === 'journey' && base === 'unit') || (h === 'home' && base === 't/class') ? 'on' : ''}"><span>${i}</span>${t}</a>`).join('');
 }
 
 // ========== تسجيل الدخول ==========
 async function viewLogin(v) {
   const qs = new URLSearchParams(location.search); const login = qs.get('login') || '';
   let schools = []; try { schools = await db.listSchools(); } catch { /* */ }
-  v.innerHTML = `<div class="auth"><div class="auth-logo">✨</div><h1 class="en">${esc(CONFIG.APP_NAME)}</h1><p class="slogan en">${esc(CONFIG.SLOGAN)}</p>
+  v.innerHTML = `<div class="auth"><div class="auth-logo">${logo(104)}</div><h1 class="en">${esc(CONFIG.APP_NAME)}</h1><p class="slogan en">${esc(CONFIG.SLOGAN)}</p>
     <div class="seg" data-tab><button data-v="st" class="on">👧 طالبة</button><button data-v="tc">👩‍🏫 معلمة / إدارة</button></div>
     <form class="auth-form" data-st><label>رقم الدخول<input class="input big en" inputmode="numeric" autocomplete="username" name="login" value="${esc(login)}" required></label>
       <label>الرمز السري<input class="input big en" type="password" inputmode="numeric" autocomplete="current-password" name="code" required ${login ? 'autofocus' : ''}></label>
-      <button class="btn big">دخول 🚀</button><p class="muted small">نسيتِ الرمز؟ اطلبيه من معلمتك</p></form>
+      <button class="btn big">دخول 🚀</button><p class="muted small">نسيتِ الرمز؟ اطلبيه من معلمتك</p>
+      <button type="button" class="btn visitor" data-visitor>👀 تجربة المنصة كزائرة</button></form>
     <form class="auth-form hidden" data-tc><label>البريد الإلكتروني<input class="input en" type="email" name="email" autocomplete="email" required></label>
       <label>كلمة المرور<input class="input en" type="password" name="password" autocomplete="current-password" required></label>
       <button class="btn big">دخول</button><p class="small">معلمة جديدة؟ <a href="#/signup">أنشئي حساباً</a></p></form>
@@ -83,7 +89,27 @@ async function viewLogin(v) {
     try { await fn(Object.fromEntries(new FormData(form))); await afterLogin(); } catch (er) { toast(er.message, 'err'); } btn.disabled = false; };
   submit($('[data-st]', v), d => db.loginStudent(d.login, d.code));
   submit($('[data-tc]', v), d => db.loginStaff(d.email, d.password));
+  $('[data-visitor]', v).onclick = () => visitorPicker(schools);
   const r = $('[data-reset]', v); if (r) r.onclick = async () => { await db.reset(); toast('تمت إعادة الضبط', 'ok'); };
+}
+
+function visitorPicker(schools) {
+  if (!schools.length) return toast('لا توجد مدارس بعد', 'err');
+  const grades = (CONFIG.CURRICULUM || []);
+  const m = modal(`<h3>👀 تجربة المنصة كزائرة</h3><p class="muted small">تقدرين تستكشفين الوحدات والقواميس والألعاب. النقاط والتقدّم لا تُحفظ.</p>
+    <label>المدرسة<select class="input" data-s>${schools.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></label>
+    <label>المرحلة<select class="input" data-g>${grades.map(g => `<option>${esc(g.grade)}</option>`).join('')}</select></label>
+    <button class="btn big" data-go>ابدئي الجولة 🚀</button>`);
+  $('[data-go]', m.el).onclick = async () => {
+    const v = { school_id: $('[data-s]', m.el).value, grade: $('[data-g]', m.el).value };
+    localStorage.setItem('englo_visitor', JSON.stringify(v)); m.close(); await startVisitor(v); go('home');
+  };
+}
+async function startVisitor(v) {
+  const profile = { id: 'visitor', role: 'visitor', full_name: 'زائرة', school_id: v.school_id, class_id: null, points: 0 };
+  enableVisitor(profile); state.me = profile; state.visitor = v;
+  state.schools = await db.listSchools(); state.schoolId = v.school_id; state.school = state.schools.find(s => s.id === v.school_id) || null;
+  state.classes = await db.listClasses(v.school_id);
 }
 
 async function viewSignup(v) {
@@ -116,6 +142,7 @@ function viewHelp(v) {
 
 async function afterLogin(initial = false) {
   state.me = await db.getSession(); if (!state.me) return;
+  if (!db.visitor) localStorage.removeItem('englo_visitor');
   state.schools = await db.listSchools();
   const adminPick = state.me.role === 'admin' && localStorage.getItem('ew_admin_school');
   state.schoolId = (adminPick && state.schools.some(s => s.id === adminPick)) ? adminPick : (state.me.school_id || state.schools[0]?.id || null);
@@ -131,6 +158,7 @@ async function afterLogin(initial = false) {
   $('#view').innerHTML = spinner();
   try { await initDB(); } catch (e) { $('#view').innerHTML = empty('⚠️', 'تعذّر الاتصال بقاعدة البيانات: ' + e.message); return; }
   try { await afterLogin(true); } catch (e) { console.error(e); }
+  if (!state.me) { try { const vv = JSON.parse(localStorage.getItem('englo_visitor') || 'null'); if (vv) { await startVisitor(vv); render(); } } catch { /* */ } }
   window.addEventListener('hashchange', render);
   if (!state.me) { if (location.hash !== '#/login' && !PUBLIC.includes(location.hash.slice(2))) go('login'); else render(); }
   window.addEventListener('afterprint', () => { $('#print-area').innerHTML = ''; });
