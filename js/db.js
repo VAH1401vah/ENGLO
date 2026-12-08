@@ -70,7 +70,7 @@ function seed() {
       ...studs.map(s => ({ login: s.l, code: s.c, user_id: s.p.id }))],
     word_lists: [jobs, food], activities: [act], attempts: [],
     points_log: studs.map(s => ({ id: uuid(), student_id: s.p.id, school_id: school.id, points: s.p.points, reason: 'نقاط البداية', source: 'bonus', created_at: now() })),
-    recordings: [], projects: [], likes: [], saved: [], units: [],
+    recordings: [], projects: [], likes: [], saved: [], units: [], competitions: [], entries: [], honors: [],
     announcements: [{ id: uuid(), school_id: school.id, class_id: null, title: 'مرحباً بكن في Englo ✨', body: 'هذا إعلان تجريبي — المعلمة تكتب الإعلانات من صفحتها.', icon: '📢', created_at: now() }],
     messages: [{ id: uuid(), school_id: school.id, from_id: teacher.id, to_id: null, class_id: c1.id, body: 'أهلاً بكن في Englo ✨ هذه رسالة تجريبية', created_at: now() }],
   };
@@ -229,6 +229,46 @@ function createLocalDB() {
     async saveWord({ en, ar }) { const m = need(); if (!S.saved.some(s => s.student_id === m.id && s.en === en)) S.saved.push({ student_id: m.id, en, ar, created_at: now() }); save(); },
     async removeSaved(en) { const m = need(); S.saved = S.saved.filter(s => !(s.student_id === m.id && s.en === en)); save(); },
     async aiGenerate() { throw new Error('الذكاء الاصطناعي يعمل بعد ربط قاعدة البيانات (Supabase)'); },
+    // ===== التفاعل بين المدارس (تجريبي) =====
+    async schoolsCup({ since } = {}) {
+      return S.schools.map(sc => { const st = S.profiles.filter(p => p.role === 'student' && p.school_id === sc.id);
+        const pts = st.reduce((a, p) => a + (since ? S.points_log.filter(l => l.student_id === p.id && l.created_at >= since).reduce((x, l) => x + l.points, 0) : p.points), 0);
+        return { school_id: sc.id, name: sc.name, icon: sc.icon, students: st.length, points: pts, avg_points: st.length ? Math.round(pts / st.length * 10) / 10 : null }; })
+        .sort((a, b) => (b.avg_points ?? -1) - (a.avg_points ?? -1));
+    },
+    async globalLeaderboard({ since, grade } = {}) {
+      return S.profiles.filter(p => p.role === 'student').map(p => { const c = S.classes.find(x => x.id === p.class_id); const sc = S.schools.find(x => x.id === p.school_id);
+        return { student_id: p.id, full_name: p.full_name, school_name: sc?.name, school_icon: sc?.icon, grade: c?.grade, class_name: c?.name,
+          points: since ? S.points_log.filter(l => l.student_id === p.id && l.created_at >= since).reduce((a, l) => a + l.points, 0) : p.points }; })
+        .filter(r => r.points > 0 && (!grade || r.grade === grade)).sort((a, b) => b.points - a.points).slice(0, 50);
+    },
+    async listCompetitions() { return [...(S.competitions || [])].sort((a, b) => b.starts_at.localeCompare(a.starts_at)); },
+    async saveCompetition(o) { S.competitions ||= []; const r = upsert(S.competitions, o); save(); return r; },
+    async deleteCompetition(id) { S.competitions = S.competitions.filter(c => c.id !== id); save(); },
+    async updateCompetition(id, patch) { Object.assign(S.competitions.find(c => c.id === id), patch); save(); },
+    async myEntries() { const m = need(); return (S.entries || []).filter(e => e.student_id === m.id); },
+    async addEntry({ competition_id, score, total, duration_ms }) {
+      const m = need(); const c = S.competitions.find(x => x.id === competition_id); const t = now();
+      if (!c || t < c.starts_at || t > c.ends_at) throw new Error('المسابقة غير متاحة الآن');
+      if (S.entries.some(e => e.competition_id === competition_id && e.student_id === m.id)) throw new Error('شاركتِ في هذه المسابقة من قبل');
+      const cl = S.classes.find(x => x.id === m.class_id); total = Math.min(total, 50); score = Math.min(score, total);
+      const e = { id: uuid(), competition_id, student_id: m.id, school_id: m.school_id, grade: cl?.grade, score, total, duration_ms, created_at: t };
+      S.entries.push(e); addPoints(m.id, score * 5, 'مسابقة: ' + c.title, 'competition'); save(); return e;
+    },
+    async competitionResults(id) {
+      return (S.entries || []).filter(e => e.competition_id === id).map(e => { const p = S.profiles.find(x => x.id === e.student_id) || {}; const sc = S.schools.find(x => x.id === e.school_id) || {};
+        return { student_id: e.student_id, full_name: p.full_name, school_name: sc.name, school_icon: sc.icon, grade: e.grade, score: e.score, total: e.total, pct: e.total ? Math.round(e.score / e.total * 100) : 0, duration_ms: e.duration_ms }; })
+        .sort((a, b) => b.pct - a.pct || (a.duration_ms || 0) - (b.duration_ms || 0));
+    },
+    async hallOfFame() {
+      return [...(S.honors || [])].sort((a, b) => b.created_at.localeCompare(a.created_at)).map(h => { const p = S.profiles.find(x => x.id === h.student_id) || {};
+        const sc = S.schools.find(x => x.id === p.school_id) || {}; const c = S.classes.find(x => x.id === p.class_id) || {};
+        return { ...h, full_name: p.full_name, school_name: sc.name, school_icon: sc.icon, grade: c.grade }; });
+    },
+    async addHonor(o) { S.honors ||= []; const p = S.profiles.find(x => x.id === o.student_id); S.honors.push({ id: uuid(), icon: '🎖️', kind: 'manual', ...o, school_id: p?.school_id, created_at: now() }); save(); },
+    async deleteHonor(id) { S.honors = S.honors.filter(h => h.id !== id); save(); },
+    async listSharedLists({ exclude } = {}) { return S.word_lists.filter(l => l.shared && l.school_id !== exclude).sort(byDate); },
+
     async listAnnouncements({ school_id, class_id } = {}) { S.announcements ||= []; const m = me();
       return S.announcements.filter(a => a.school_id === school_id && (!a.class_id || !class_id || a.class_id === class_id)).sort(byDate); },
     async addAnnouncement(o) { S.announcements ||= []; const a = { id: uuid(), icon: '📢', ...o, created_at: now() }; S.announcements.push(a); save(); return a; },
@@ -386,6 +426,22 @@ async function createSupabaseDB() {
       const audio_path = blob ? await upload(blob) : null;
       return ok(await sb.from('messages').insert({ to_id, class_id, body, audio_path, as_parent, from_id: need().id }).select().single());
     },
+    // ===== التفاعل بين المدارس =====
+    async schoolsCup({ since } = {}) { return ok(await sb.rpc('schools_cup', { p_since: since || null })); },
+    async globalLeaderboard({ since, grade } = {}) { return ok(await sb.rpc('global_leaderboard', { p_since: since || null, p_grade: grade || null })); },
+    async listCompetitions() { return ok(await sel('competitions').order('starts_at', { ascending: false }).limit(100)); },
+    async saveCompetition(o) { return ok(await sb.from('competitions').upsert(o).select().single()); },
+    async deleteCompetition(id) { ok(await sb.from('competitions').delete().eq('id', id)); },
+    async updateCompetition(id, patch) { ok(await sb.from('competitions').update(patch).eq('id', id)); },
+    async myEntries() { return ok(await sel('competition_entries').eq('student_id', need().id)); },
+    async addEntry({ competition_id, score, total, duration_ms }) {
+      const r = ok(await sb.from('competition_entries').insert({ competition_id, score, total, duration_ms, student_id: need().id }).select().single()); await this.getSession(); return r;
+    },
+    async competitionResults(id) { return ok(await sb.rpc('competition_results', { p_comp: id })); },
+    async hallOfFame() { return ok(await sb.rpc('hall_of_fame', { p_limit: 80 })); },
+    async addHonor(o) { ok(await sb.from('honors').insert(o)); },
+    async deleteHonor(id) { ok(await sb.from('honors').delete().eq('id', id)); },
+    async listSharedLists({ exclude } = {}) { let q = sel('word_lists').eq('shared', true).order('created_at', { ascending: false }).limit(200); if (exclude) q = q.neq('school_id', exclude); return ok(await q); },
     async listAnnouncements({ school_id, class_id } = {}) {
       let q = sel('announcements').eq('school_id', school_id).order('created_at', { ascending: false }).limit(30);
       if (class_id) q = q.or(`class_id.is.null,class_id.eq.${class_id}`); return ok(await q);
@@ -447,7 +503,7 @@ export function enableVisitor(profile) {
   Object.assign(db, {
     visitor: true, getSession: async () => profile, logout: async () => { localStorage.removeItem('englo_visitor'); },
     listAttempts: none, listSaved: none, listRecordings: none, listMessages: none, listProjects: none, listPointsLog: none, listAnnouncements: none,
-    listActivities: none, listProfiles: none, getCodes: async () => ({}),
+    listActivities: none, listProfiles: none, getCodes: async () => ({}), myEntries: none, listCompetitions: none,
     addAttempt: async () => ({ points: 0 }), saveWord: noop, removeSaved: noop,
     leaderboard: none,
   });

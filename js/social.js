@@ -3,17 +3,17 @@ import { db } from './db.js';
 import { $, $$, esc, toast, empty, fmtDate, modal, confirmBox, hydrateMedia, compressImage, weekStart } from './ui.js';
 import { state, isStaff, className, onLeave, recordModal } from './core.js';
 
-export async function viewRank(v) {
+export async function viewRank(v, { tab: tab0 } = {}) {
   const staff = isStaff(state.me);
-  let scope = staff ? (state.classes[0]?.id || '') : state.me.class_id, period = 'week';
+  let scope = staff ? (state.classes[0]?.id || '') : state.me.class_id, period = 'week', tab = tab0 || 'school', useSchool = false;
   v.innerHTML = `<h2 class="page-title">🏆 لوحة الشرف</h2>
+    <div class="tabs4" data-tabs>${[['school', '🏫', 'مدرستي'], ['cup', '🏆', 'كأس المدارس'], ['stars', '🌍', 'نجمات Englo'], ['hall', '🎖️', 'قاعة التكريم']]
+      .map(([k, i, t]) => `<button data-t="${k}" class="${k === tab ? 'on' : ''}"><span>${i}</span>${t}</button>`).join('')}</div>
     <div class="seg" data-period><button data-v="week" class="on">هذا الأسبوع</button><button data-v="all">كل الوقت</button></div>
-    <div class="seg" data-scope><button data-v="class" class="on">${staff ? '' : 'فصلي'}</button><button data-v="school">المدرسة</button></div>
-    ${staff ? `<select class="input" data-cls>${state.classes.map(c => `<option value="${c.id}">${esc(className(c.id))}</option>`).join('')}</select>` : ''}
+    <div class="rank-school"><div class="seg" data-scope><button data-v="class" class="on">${staff ? 'الفصل' : 'فصلي'}</button><button data-v="school">المدرسة</button></div>
+    ${staff ? `<select class="input" data-cls>${state.classes.map(c => `<option value="${c.id}">${esc(className(c.id))}</option>`).join('')}</select>` : ''}</div>
     <div class="board"></div>`;
-  let useSchool = false;
-  if (staff) $('[data-scope] [data-v=class]', v).textContent = 'الفصل';
-  const draw = async () => {
+  const drawSchool = async () => {
     const b = $('.board', v); b.innerHTML = '<div class="loading"><div class="spin"></div></div>';
     const rows = (await db.leaderboard({ school_id: state.schoolId, class_id: useSchool ? null : scope, since: period === 'week' ? weekStart() : null })).filter(r => r.points > 0 || period === 'all');
     if (!rows.length) return b.innerHTML = empty('🌱', 'لا توجد نقاط بعد — كوني الأولى!');
@@ -22,6 +22,16 @@ export async function viewRank(v) {
       <div class="podium">${order.map((r, i) => r ? `<div class="pod p${[2, 1, 3][i]} ${r.student_id === state.me.id ? 'me' : ''}"><div class="medal">${['🥈', '🥇', '🥉'][i]}</div><b>${esc(r.full_name)}</b><span>${r.points}</span><div class="stand"></div></div>` : '<div class="pod empty"></div>').join('')}</div>
       <ol class="rank-list" start="4">${rows.slice(3).map(r => `<li class="${r.student_id === state.me.id ? 'me' : ''}"><span>${esc(r.full_name)} ${useSchool ? `<small class="muted">${esc(className(r.class_id))}</small>` : ''}</span><b>${r.points}</b></li>`).join('')}</ol>`;
   };
+  const C = await import('./contests.js');
+  const draw = () => {
+    $('.rank-school', v).classList.toggle('hidden', tab !== 'school'); $('[data-period]', v).classList.toggle('hidden', tab === 'hall');
+    const b = $('.board', v); b.innerHTML = '<div class="loading"><div class="spin"></div></div>';
+    if (tab === 'school') return drawSchool();
+    if (tab === 'cup') return C.drawCup(b, period);
+    if (tab === 'stars') return C.drawStars(b, period);
+    return C.drawHall(b);
+  };
+  $$('[data-tabs] button', v).forEach(b => b.onclick = () => { $$('[data-tabs] button', v).forEach(x => x.classList.toggle('on', x === b)); tab = b.dataset.t; draw(); });
   $$('[data-period] button', v).forEach(b => b.onclick = () => { $$('[data-period] button', v).forEach(x => x.classList.toggle('on', x === b)); period = b.dataset.v; draw(); });
   $$('[data-scope] button', v).forEach(b => b.onclick = () => { $$('[data-scope] button', v).forEach(x => x.classList.toggle('on', x === b)); useSchool = b.dataset.v === 'school'; draw(); });
   const sel = $('[data-cls]', v); if (sel) sel.onchange = () => { scope = sel.value; draw(); };

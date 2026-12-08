@@ -25,7 +25,7 @@ export async function viewTeacherHome(v) {
       return `<a class="list-card" href="#/t/class/${c.id}"><div class="lc-top"><span class="lc-ic">🏫</span></div><b>${esc(c.name)}</b>
         <div class="muted small">${n.length} طالبة • ${pts} نقطة</div></a>`; }).join('')}</div>`).join('') : empty('🏫', 'أضيفي أول فصل')}
     <h3 class="sec-title">⚡ اختصارات</h3>
-    <div class="tiles-grid">${[['t/announcements', '📢', 'الإعلانات'], ['t/curriculum', '📖', 'المنهج والوحدات'], ['t/lists', '📚', 'قوائم الكلمات'], ['t/activities', '📝', 'اختبارات ومهام'], ['t/recordings', '🎙️', 'التسجيلات'], ['messages', '💬', 'الرسائل'],
+    <div class="tiles-grid">${[['t/announcements', '📢', 'الإعلانات'], ['t/curriculum', '📖', 'المنهج والوحدات'], ['contests', '⚔️', 'مسابقات المدارس'], ['rank/cup', '🏆', 'كأس المدارس'], ['rank/hall', '🎖️', 'قاعة التكريم'], ['t/library', '📚', 'مكتبة المدارس'], ['t/lists', '📚', 'قوائم الكلمات'], ['t/activities', '📝', 'اختبارات ومهام'], ['t/recordings', '🎙️', 'التسجيلات'], ['messages', '💬', 'الرسائل'],
       ['projects', '🖼️', 'المشاريع'], ['rank', '🏆', 'لوحة الشرف'], ['games', '🎮', 'تجربة الألعاب'], ['help', '❓', 'طريقة الاستخدام']].map(([h, i, t]) => `<a class="tile-link" href="#/${h}"><span>${i}</span>${t}</a>`).join('')}</div>`;
   $('[data-add]', v).onclick = () => {
     const m = modal(`<h3>＋ فصل جديد</h3>
@@ -139,6 +139,7 @@ export async function viewTListEdit(v, { id }, draft = null) {
       <div class="code en" dir="ltr">question | correct answer | wrong 1 | wrong 2 | wrong 3</div>
       <textarea class="input en" dir="ltr" rows="6" data-questions placeholder="She ___ to school every day. | goes | go | going | gone">${esc(questionsToText(ex.questions))}</textarea></details>
     <div class="preview-modes muted small"></div>
+    <label class="check box"><input type="checkbox" data-shared ${l.shared ? 'checked' : ''}> 📚 مشاركة هذه القائمة في <b>مكتبة المدارس</b> (تقدر المدارس الأخرى تنسخها)</label>
     <div class="row"><button class="btn big" data-save>💾 حفظ</button>${!isNew ? '<button class="btn ghost danger-t" data-del>🗑️ حذف القائمة</button>' : ''}</div>`;
   const ta = $('[data-words]', v), tr = $('[data-riddles]', v), tq = $('[data-questions]', v), pv = $('.preview-modes', v);
   const gSel = $('[data-grade]', v), uSel = $('[data-unitno]', v);
@@ -151,7 +152,7 @@ export async function viewTListEdit(v, { id }, draft = null) {
     const { words, extras } = read(); const title = $('[data-title]', v).value.trim();
     if (!title) return toast('اكتبي عنوان القائمة', 'err'); if (words.length < 2) return toast('أضيفي كلمتين على الأقل', 'err');
     const obj = { ...(isNew ? {} : { id: l.id }), school_id: state.schoolId, title, unit: $('[data-unit]', v).value.trim() || null, class_id: $('[data-cls]', v).value || null, words, extras,
-      grade: gSel.value || null, unit_no: gSel.value ? +uSel.value : null };
+      grade: gSel.value || null, unit_no: gSel.value ? +uSel.value : null, shared: $('[data-shared]', v).checked };
     e.target.disabled = true;
     try { await db.saveWordList(obj); toast('تم الحفظ ✅ الألعاب جاهزة للطالبات', 'ok');
       if (obj.grade) go(`t/unit/${CURR.findIndex(c => c.grade === obj.grade)}/${obj.unit_no}`); else go('t/lists'); } catch (er) { toast(er.message, 'err'); e.target.disabled = false; }
@@ -329,4 +330,25 @@ export async function viewTAnnouncements(v) {
       try { await db.addAnnouncement({ school_id: state.schoolId, class_id: $('[data-c]', m.el).value || null, title, body: $('[data-b]', m.el).value.trim() || null, icon }); m.close(); toast('تم النشر ✅', 'ok'); viewTAnnouncements(v); } catch (e) { toast(e.message, 'err'); } };
   };
   $$('[data-del]', v).forEach(b => b.onclick = async () => { if (!await confirmBox('حذف الإعلان؟', 'حذف')) return; await db.deleteAnnouncement(b.dataset.del); viewTAnnouncements(v); });
+}
+
+// ============== مكتبة المدارس (محتوى مشترك) ==============
+export async function viewTLibrary(v) {
+  const [lists, schools] = await Promise.all([db.listSharedLists({ exclude: state.schoolId }), db.listSchools()]);
+  const sc = id => schools.find(s => s.id === id) || {};
+  const CURR = CONFIG.CURRICULUM || [];
+  v.innerHTML = `<h2 class="page-title">📚 مكتبة المدارس</h2><p class="muted small">قوائم شاركتها مدارس Englo الأخرى — انسخي أي قائمة لمدرستك بضغطة، وعدّليها كما تريدين. لمشاركة قوائمك: فعّلي «مشاركة في مكتبة المدارس» عند تعديل القائمة.</p>
+    <div class="cards-grid">${lists.map(l => `<div class="list-card lib"><div class="lc-top"><span class="lc-ic">${esc(sc(l.school_id).icon || '🏫')}</span><span class="muted small">${l.grade ? esc(l.grade) + ' • Unit ' + l.unit_no : esc(l.unit || '')}</span></div>
+      <b>${esc(l.title)}</b><div class="muted small">${l.words.length} كلمة${l.extras?.riddles?.length ? ` • ${l.extras.riddles.length} لغز` : ''}${l.extras?.questions?.length ? ` • ${l.extras.questions.length} سؤال` : ''}</div>
+      <small class="muted">من ${esc(sc(l.school_id).name || '')}${sc(l.school_id).coordinator ? ' • إعداد: ' + esc(sc(l.school_id).coordinator) : ''}</small>
+      <button class="btn sm" data-copy="${l.id}">📥 نسخ لمدرستي</button></div>`).join('') || empty('📚', 'لم تشارك المدارس الأخرى قوائم بعد')}</div>`;
+  $$('[data-copy]', v).forEach(b => b.onclick = () => {
+    const l = lists.find(x => x.id === b.dataset.copy);
+    const m = modal(`<h3>📥 نسخ «${esc(l.title)}»</h3><label>إلى المرحلة<select class="input" data-g><option value="">— بدون —</option>${CURR.map(c => `<option ${c.grade === l.grade ? 'selected' : ''}>${esc(c.grade)}</option>`).join('')}</select></label>
+      <label>الوحدة<select class="input" data-u>${Array.from({ length: 8 }, (_, i) => `<option value="${i + 1}" ${l.unit_no === i + 1 ? 'selected' : ''}>Unit ${i + 1}</option>`).join('')}</select></label>
+      <button class="btn big" data-ok>نسخ</button>`);
+    $('[data-ok]', m.el).onclick = async () => { const g = $('[data-g]', m.el).value;
+      try { await db.saveWordList({ school_id: state.schoolId, title: l.title, unit: l.unit, words: l.words, extras: l.extras || {}, grade: g || null, unit_no: g ? +$('[data-u]', m.el).value : null, shared: false });
+        m.close(); toast('تم النسخ لمدرستك ✅', 'ok'); } catch (e) { toast(e.message, 'err'); } };
+  });
 }

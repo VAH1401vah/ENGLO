@@ -297,3 +297,24 @@ details.box summary{font-weight:700;cursor:pointer}
 .bubble .who.parent{color:#9B6BDF}
 .station .lock-badge{position:absolute;top:-4px;inset-inline-end:18px;font-size:1.1rem}
 .challenge-btn.locked{filter:grayscale(.8);opacity:.75}
+
+.school-card.pick{cursor:pointer;font:inherit;text-align:start;color:var(--ink);transition:.15s}.school-card.pick:hover{border-color:var(--p2);transform:translateY(-2px)}
+.school-card.pick.on{border-color:var(--p);background:var(--pl);box-shadow:0 0 0 3px rgba(224,69,123,.15)}
+.portal-card{align-items:center}.portal-card small{display:block}
+.school-switch{max-width:100%;border:2px solid var(--line);border-radius:12px;padding:6px 10px;font:inherit;font-weight:700;color:var(--p);background:var(--pl)}
+
+/* التفاعل بين المدارس */
+.tabs4{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:8px 0}
+.tabs4 button{border:2px solid var(--line);background:#fff;border-radius:14px;padding:8px 4px;font-weight:700;font-size:.8rem;color:var(--ink);display:flex;flex-direction:column;align-items:center;gap:2px}
+.tabs4 button span{font-size:1.4rem}.tabs4 button.on{border-color:var(--p);background:var(--pl);color:var(--p)}
+.cup-row{display:flex;align-items:center;gap:10px;background:#fff;border-radius:16px;padding:12px;box-shadow:var(--sh);margin:8px 0}
+.cup-row.first{background:linear-gradient(90deg,var(--yl),#fff);border:2px solid #F3D27A}
+.cup-row .rk{font-size:1.5rem;width:34px;text-align:center;font-weight:800}.cup-row .s-ic{font-size:1.8rem}.cup-row small{display:block;color:var(--mut)}
+.cup-avg{text-align:center}.cup-avg b{font-size:1.4rem;color:var(--p);display:block}.cup-avg small{color:var(--mut)}
+.tbl tr.me-row td{background:var(--gl)}
+.contest-card{display:flex;gap:12px;align-items:center;background:linear-gradient(135deg,#FFE3EE,#FFF3D6);border:2px solid var(--p2);border-radius:20px;padding:12px 14px;margin:12px 0;color:var(--ink)}
+.contest-card .cc-ic{font-size:2.4rem}.contest-card b{display:block;font-size:1.1rem}.contest-card small{display:block;color:var(--mut)}
+.hall{display:grid;gap:8px}.honor{display:flex;gap:12px;align-items:center;background:#fff;border-radius:16px;padding:12px;box-shadow:var(--sh);margin:6px 0}
+.honor .h-ic{font-size:2.2rem}.honor small{display:block}.h-title{font-weight:800;color:var(--p)}
+.list-card.lib{display:flex;flex-direction:column;gap:4px}.list-card.lib .btn{margin-top:6px}
+label.check.box{display:flex;margin:12px 0}

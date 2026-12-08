@@ -183,6 +183,51 @@ create index if not exists recordings_school_idx on public.recordings(school_id,
 create index if not exists messages_school_idx on public.messages(school_id, created_at);
 create index if not exists projects_school_idx on public.projects(school_id, created_at);
 
+-- ---------- التفاعل بين المدارس ----------
+alter table public.word_lists add column if not exists shared boolean not null default false;  -- مشاركة في مكتبة المدارس
+
+create table if not exists public.competitions (
+  id uuid primary key default gen_random_uuid(),
+  title text not null,
+  description text,
+  icon text default '⚔️',
+  grade text,                                   -- فارغ = كل المراحل
+  content jsonb not null default '{}',          -- {words, extras} نسخة من القائمة
+  types text[] not null default '{meaning}',
+  question_count int not null default 15,
+  starts_at timestamptz not null default now(),
+  ends_at timestamptz not null,
+  finalized boolean not null default false,
+  created_by uuid references public.profiles on delete set null default auth.uid(),
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.competition_entries (
+  id uuid primary key default gen_random_uuid(),
+  competition_id uuid not null references public.competitions on delete cascade,
+  student_id uuid references public.profiles on delete cascade,
+  school_id uuid,
+  grade text,
+  score int not null default 0,
+  total int not null default 0,
+  duration_ms int,
+  created_at timestamptz not null default now(),
+  unique (competition_id, student_id)
+);
+
+create table if not exists public.honors (
+  id uuid primary key default gen_random_uuid(),
+  student_id uuid not null references public.profiles on delete cascade,
+  school_id uuid,
+  kind text not null default 'manual',          -- week_star | englo_star | competition | manual
+  title text not null,
+  reason text,
+  icon text default '🎖️',
+  competition_id uuid references public.competitions on delete set null,
+  created_by uuid default auth.uid(),
+  created_at timestamptz not null default now()
+);
+
 -- ---------- دوال مساعدة ----------
 create or replace function public.my_role() returns text language sql stable security definer set search_path = public as
 $$ select role from public.profiles where id = auth.uid() $$;
@@ -355,6 +400,105 @@ language sql stable security definer set search_path = public as $$
   limit 100
 $$;
 
+-- المسابقات: تعبئة بيانات الطالبة والتحقق من موعد المسابقة + نقاط
+create or replace function public.entries_before() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare c record;
+begin
+  select * into c from public.competitions where id = new.competition_id;
+  if c.id is null or now() < c.starts_at or now() > c.ends_at then raise exception 'المسابقة غير متاحة الآن'; end if;
+  new.student_id := auth.uid();
+  select p.school_id, cl.grade into new.school_id, new.grade
+    from public.profiles p left join public.classes cl on cl.id = p.class_id where p.id = auth.uid();
+  new.total := greatest(0, least(coalesce(new.total, 0), 50));
+  new.score := greatest(0, least(coalesce(new.score, 0), new.total));
+  return new;
+end $$;
+create or replace function public.entries_after() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.score > 0 then
+    insert into public.points_log (student_id, points, reason, source)
+    values (new.student_id, new.score * 5, 'مسابقة: ' || (select title from public.competitions where id = new.competition_id), 'competition');
+  end if;
+  return new;
+end $$;
+drop trigger if exists entries_b on public.competition_entries;
+create trigger entries_b before insert on public.competition_entries for each row execute function public.entries_before();
+drop trigger if exists entries_a on public.competition_entries;
+create trigger entries_a after insert on public.competition_entries for each row execute function public.entries_after();
+
+create or replace function public.honors_before() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  select school_id into new.school_id from public.profiles where id = new.student_id;
+  return new;
+end $$;
+drop trigger if exists honors_b on public.honors;
+create trigger honors_b before insert on public.honors for each row execute function public.honors_before();
+
+-- كأس المدارس: متوسط نقاط الطالبة في كل مدرسة
+create or replace function public.schools_cup(p_since timestamptz default null)
+returns table (school_id uuid, name text, icon text, students bigint, points bigint, avg_points numeric)
+language sql stable security definer set search_path = public as $$
+  select s.id, s.name, s.icon, count(distinct p.id),
+         coalesce(sum(l.points), 0)::bigint,
+         round(coalesce(sum(l.points), 0)::numeric / nullif(count(distinct p.id), 0), 1)
+  from public.schools s
+  left join public.profiles p on p.school_id = s.id and p.role = 'student'
+  left join public.points_log l on l.student_id = p.id and (p_since is null or l.created_at >= p_since)
+  where auth.uid() is not null
+  group by s.id, s.name, s.icon
+  order by 6 desc nulls last, 2
+$$;
+
+-- نجمات Englo: أعلى الطالبات في كل المدارس
+create or replace function public.global_leaderboard(p_since timestamptz default null, p_grade text default null)
+returns table (student_id uuid, full_name text, school_name text, school_icon text, grade text, class_name text, points bigint)
+language sql stable security definer set search_path = public as $$
+  select * from (
+    select p.id as sid, p.full_name as fname, s.name as sname, s.icon as sicon, c.grade as g, c.name as cname,
+      case when p_since is null then p.points::bigint
+           else coalesce((select sum(l.points) from public.points_log l where l.student_id = p.id and l.created_at >= p_since), 0) end as pts
+    from public.profiles p
+    join public.schools s on s.id = p.school_id
+    left join public.classes c on c.id = p.class_id
+    where p.role = 'student' and auth.uid() is not null and (p_grade is null or c.grade = p_grade)
+  ) x where x.pts > 0
+  order by x.pts desc, x.fname
+  limit 50
+$$;
+
+-- نتائج المسابقة (تظهر بعد مشاركة الطالبة أو بعد انتهاء المسابقة)
+create or replace function public.competition_results(p_comp uuid)
+returns table (student_id uuid, full_name text, school_name text, school_icon text, grade text, score int, total int, pct numeric, duration_ms int)
+language sql stable security definer set search_path = public as $$
+  select e.student_id, p.full_name, s.name, s.icon, e.grade, e.score, e.total,
+         round(case when e.total > 0 then e.score::numeric / e.total * 100 else 0 end, 0), e.duration_ms
+  from public.competition_entries e
+  join public.profiles p on p.id = e.student_id
+  left join public.schools s on s.id = e.school_id
+  where e.competition_id = p_comp and auth.uid() is not null
+    and (public.is_staff() or exists (select 1 from public.competition_entries x where x.competition_id = p_comp and x.student_id = auth.uid())
+         or exists (select 1 from public.competitions c where c.id = p_comp and (c.ends_at < now() or c.finalized)))
+  order by 8 desc, e.duration_ms nulls last
+  limit 100
+$$;
+
+-- قاعة التكريم
+create or replace function public.hall_of_fame(p_limit int default 60)
+returns table (id uuid, student_id uuid, full_name text, school_name text, school_icon text, grade text, kind text, title text, reason text, icon text, created_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select h.id, h.student_id, p.full_name, s.name, s.icon, c.grade, h.kind, h.title, h.reason, h.icon, h.created_at
+  from public.honors h
+  join public.profiles p on p.id = h.student_id
+  left join public.schools s on s.id = h.school_id
+  left join public.classes c on c.id = p.class_id
+  where auth.uid() is not null
+  order by h.created_at desc
+  limit p_limit
+$$;
+
 -- ---------- الصلاحيات (Row Level Security) ----------
 alter table public.schools enable row level security;
 alter table public.classes enable row level security;
@@ -371,6 +515,9 @@ alter table public.project_likes enable row level security;
 alter table public.saved_words enable row level security;
 alter table public.units enable row level security;
 alter table public.announcements enable row level security;
+alter table public.competitions enable row level security;
+alter table public.competition_entries enable row level security;
+alter table public.honors enable row level security;
 
 do $$ declare r record; begin
   for r in select policyname, tablename from pg_policies where schemaname = 'public' loop
@@ -414,7 +561,17 @@ create policy units_write on public.units for all to authenticated
   using (public.is_admin() or (public.is_staff() and school_id = public.my_school()))
   with check (public.is_admin() or (public.is_staff() and school_id = public.my_school()));
 
-create policy lists_read on public.word_lists for select to authenticated using (public.is_admin() or school_id = public.my_school());
+create policy lists_read on public.word_lists for select to authenticated using (public.is_admin() or school_id = public.my_school() or shared);
+
+create policy comp_read on public.competitions for select to authenticated using (true);
+create policy comp_admin on public.competitions for all to authenticated using (public.is_admin()) with check (public.is_admin());
+create policy entries_read on public.competition_entries for select to authenticated
+  using (student_id = auth.uid() or public.is_admin() or (public.is_staff() and school_id = public.my_school()));
+create policy entries_insert on public.competition_entries for insert to authenticated with check (student_id = auth.uid());
+create policy honors_read on public.honors for select to authenticated using (true);
+create policy honors_write on public.honors for all to authenticated
+  using (public.is_admin() or (public.is_staff() and school_id = public.my_school()))
+  with check (public.is_admin() or (public.is_staff() and school_id = public.my_school()));
 create policy lists_write on public.word_lists for all to authenticated
   using (public.is_admin() or (public.is_staff() and school_id = public.my_school()))
   with check (public.is_admin() or (public.is_staff() and school_id = public.my_school()));

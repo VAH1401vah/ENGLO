@@ -5,6 +5,7 @@ import { state, go, level, BADGES, studentStats, showCertificate, recordModal, c
 import { MODES, availableModes, generate, generateMixed, runQuiz } from './activities.js';
 import { unitData, curFor, unitKey, journeyCard, CUR, challengeLocked } from './curriculum.js';
 import { CONFIG } from './config.js';
+import { contestCard, honorCertificate } from './contests.js';
 import { speak, confetti } from './speech.js';
 
 export async function viewStudentHome(v) {
@@ -34,9 +35,10 @@ export async function viewStudentHome(v) {
       <div class="lv-bar"><div style="width:${lv.pct}%"></div></div>
       <div class="muted-l small">${lv.next ? `باقي ${lv.next.min - me.points} نقطة للمستوى «${lv.next.name}» ${lv.next.icon}` : 'وصلتِ لأعلى مستوى 👑'}</div>
     </section>
+    ${await contestCard()}
     ${await journeyCard()}
     <div class="tiles-grid">
-      ${[['lists', '📚', 'قواميس الكلمات'], ['games', '🎮', 'الألعاب'], ['mywords', '📒', 'كلماتي'], ['rank', '🏆', 'لوحة الشرف'],
+      ${[['lists', '📚', 'قواميس الكلمات'], ['games', '🎮', 'الألعاب'], ['contests', '⚔️', 'مسابقات المدارس'], ['rank', '🏆', 'لوحة الشرف'], ['mywords', '📒', 'كلماتي'], ['rank/hall', '🎖️', 'قاعة التكريم'],
         ['badges', '🏅', 'أوسمتي وشهاداتي'], ['progress', '📈', 'تقدّمي'], ['projects', '🖼️', 'المشاريع'], ['messages', '💬', 'الرسائل']]
         .map(([h, i, t]) => `<a class="tile-link" href="#/${h}"><span>${i}</span>${t}</a>`).join('')}
     </div>
@@ -172,11 +174,14 @@ export async function viewMyWords(v) {
 
 export async function viewBadges(v) {
   const me = state.me = await db.getSession(); const s = await studentStats(me); const lv = level(me.points);
+  const myHonors = (await db.hallOfFame().catch(() => [])).filter(h => h.student_id === me.id);
   const school = state.school?.name || '';
   v.innerHTML = `<h2 class="page-title">🏅 أوسمتي وشهاداتي</h2><p class="muted">${s.badges.length} من ${BADGES.length} أوسمة — اضغطي الوسام المكتسب لتحصلي على شهادته</p>
     <div class="badges">${BADGES.map(b => { const has = s.badges.includes(b.id); return `<button class="badge ${has ? 'has' : ''}" data-b="${b.id}" ${has ? '' : 'disabled'}>
       <span class="b-ic">${has ? b.icon : '🔒'}</span><b>${b.name}</b><small>${b.desc}</small>${has ? '<em>🎓 الشهادة</em>' : ''}</button>`; }).join('')}</div>
-    <h3 class="sec-title">🎓 شهادة المستوى</h3><button class="btn" data-lv>شهادة مستوى «${esc(lv.name)}» ${lv.icon}</button>`;
+    <h3 class="sec-title">🎓 شهادة المستوى</h3><button class="btn" data-lv>شهادة مستوى «${esc(lv.name)}» ${lv.icon}</button>
+    ${myHonors.length ? `<h3 class="sec-title">🎖️ تكريماتي</h3>${myHonors.map(h => `<div class="honor"><span class="h-ic">${esc(h.icon || '🎖️')}</span><div class="grow"><div class="h-title">${esc(h.title)}</div><small class="muted">${esc(h.reason || '')}</small></div><button class="btn sm" data-hc="${h.id}">🎓 الشهادة</button></div>`).join('')}` : ''}`;
+  $$('[data-hc]', v).forEach(b => b.onclick = () => honorCertificate(myHonors.find(h => h.id === b.dataset.hc)));
   $$('[data-b]', v).forEach(b => b.onclick = () => { const bd = BADGES.find(x => x.id === b.dataset.b);
     showCertificate({ name: me.full_name, title: `وسام «${bd.name}»`, line: bd.desc, school, icon: bd.icon }); });
   $('[data-lv]', v).onclick = () => showCertificate({ name: me.full_name, title: `مستوى «${lv.name}»`, line: `لجمعها ${me.points} نقطة في منصة Englo`, school, icon: lv.icon });
