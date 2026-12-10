@@ -3,7 +3,7 @@ import { db } from './db.js';
 import { $, $$, esc, toast, empty, fmtDate, modal } from './ui.js';
 import { state, go, level, BADGES, studentStats, showCertificate, recordModal, className, isStaff, isVisitor, schoolBanner } from './core.js';
 import { MODES, availableModes, generate, generateMixed, runQuiz } from './activities.js';
-import { unitData, curFor, unitKey, journeyCard, CUR, challengeLocked } from './curriculum.js';
+import { unitData, curFor, unitKey, journeyCard, CUR, challengeLocked, myGrade } from './curriculum.js';
 import { CONFIG } from './config.js';
 import { contestCard, honorCertificate } from './contests.js';
 import { speak, confetti } from './speech.js';
@@ -46,7 +46,7 @@ export async function viewStudentHome(v) {
     <h3 class="sec-title">📝 مهامي ${todo.length ? `<span class="pill">${todo.length}</span>` : ''}</h3>
     ${acts.length ? acts.map(a => actCard(a, doneActs.has(a.id), att)).join('') : empty('🎈', 'لا توجد مهام حالياً — تدرّبي بالألعاب!')}
     <h3 class="sec-title">📚 أحدث القوائم</h3>
-    <div class="cards-grid">${lists.slice(0, 4).map(listCard).join('') || empty('📭', 'لم تُضف قوائم بعد')}</div>`;
+    <div class="cards-grid">${lists.filter(l => !l.extras?.exam).slice(0, 4).map(l => listCard(l)).join('') || empty('📭', 'لم تُضف قوائم بعد')}</div>`;
 }
 
 function actCard(a, done, att) {
@@ -56,13 +56,26 @@ function actCard(a, done, att) {
     <div class="grow"><b>${esc(a.title)}</b><div class="muted small">${a.kind === 'test' ? 'اختبار' : 'ورقة عمل تفاعلية'} • ${a.question_count} سؤال ${a.due_date ? '• حتى ' + esc(a.due_date) : ''}</div></div>
     ${done ? `<span class="score-pill">${best ? Math.round(best.score / best.total * 100) + '%' : '✓'}</span>` : '<span class="go">ابدئي ←</span>'}</a>`;
 }
-export const listCard = l => `<a class="list-card" href="#/list/${l.id}"><div class="lc-top"><span class="lc-ic">📘</span><span class="muted small">${esc(l.unit || '')}</span></div>
-  <b>${esc(l.title)}</b><div class="muted small">${l.words.length} كلمة</div></a>`;
+// ترتيب القوائم: حسب المرحلة ثم الوحدة ثم رقم الدرس (Lesson 1-2 قبل Lesson 3)، والنماذج آخر شي
+const CUR_ORDER = g => { const i = (CONFIG.CURRICULUM || []).findIndex(c => c.grade === g); return i < 0 ? 99 : i; };
+export const lessonNo = l => { const m = String(l.unit || '').match(/\d+/); return m ? +m[0] : 99; };
+export const sortLists = ls => [...ls].sort((a, b) => (!!a.extras?.exam - !!b.extras?.exam) || (CUR_ORDER(a.grade) - CUR_ORDER(b.grade))
+  || ((a.unit_no ?? 99) - (b.unit_no ?? 99)) || (lessonNo(a) - lessonNo(b)) || String(a.created_at).localeCompare(String(b.created_at)));
+export const listCard = (l, i) => `<a class="list-card" href="#/list/${l.id}"><div class="lc-top"><span class="lc-ic">${typeof i === 'number' ? `<span class="sec-no">${i + 1}</span>` : '📘'}</span><span class="muted small en">${esc(l.unit || '')}</span></div>
+  <b>${esc(l.title)}</b><div class="muted small">${l.words.length} كلمة${l.extras?.questions?.length ? ` • ${l.extras.questions.length} سؤال` : ''}</div></a>`;
 
+// قواميس الكلمات مرتّبة: كل وحدة باسمها، وتحتها أقسامها بالترتيب
 export async function viewLists(v) {
-  const me = state.me;
-  const lists = (await db.listWordLists({ school_id: state.schoolId, class_id: isStaff(me) ? undefined : me.class_id })).filter(l => !l.extras?.exam);
-  v.innerHTML = `<h2 class="page-title">📚 قواميس الكلمات</h2><div class="cards-grid">${lists.map(listCard).join('') || empty('📭', 'لا توجد قوائم بعد')}</div>`;
+  const me = state.me; const staff = isStaff(me);
+  const grade = staff ? undefined : myGrade();
+  const [all, units] = await Promise.all([db.listWordLists({ school_id: state.schoolId, grade, class_id: staff || isVisitor() ? undefined : me.class_id }), db.listUnits({ school_id: state.schoolId })]);
+  const lists = sortLists(all.filter(l => !l.extras?.exam));
+  const groups = []; lists.forEach(l => { const k = l.grade ? `${l.grade}|${l.unit_no}` : 'other'; let g = groups.find(x => x.k === k); if (!g) groups.push(g = { k, l0: l, items: [] }); g.items.push(l); });
+  const head = g => { if (g.k === 'other') return '📦 قوائم أخرى'; const u = units.find(x => x.grade === g.l0.grade && x.no === g.l0.unit_no) || {};
+    return `${esc(u.icon || '📘')} <span class="en">Unit ${g.l0.unit_no}</span>${u.title ? ` — <bdi>${esc(u.title)}</bdi>` : ''} ${staff ? `<small class="muted">${esc(g.l0.grade)}</small>` : ''}`; };
+  v.innerHTML = `<h2 class="page-title">📚 قواميس الكلمات</h2>
+    ${groups.map(g => `<h3 class="sec-title unit-group">${head(g)}</h3><div class="cards-grid">${g.items.map((l, i) => listCard(l, g.k === 'other' ? undefined : i)).join('')}</div>`).join('') || empty('📭', 'لا توجد قوائم بعد')}
+    <a class="card exam-link" href="#/exams">🎯 نماذج الاختبارات النهائية والمركزية — في قسمها الخاص ←</a>`;
 }
 
 export async function viewList(v, { id }) {

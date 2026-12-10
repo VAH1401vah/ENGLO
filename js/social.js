@@ -86,45 +86,99 @@ export async function viewMessages(v, { with: withId } = {}) {
 }
 
 // ===================== المشاريع (معرض صور) =====================
+const KINDS = { image: { ic: '📷', t: 'صورة' }, pdf: { ic: '📄', t: 'PDF' }, video: { ic: '🎬', t: 'فيديو' }, link: { ic: '🔗', t: 'رابط' } };
+const MAXMB = { pdf: 10, video: 50 };
+const ytId = u => (String(u).match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|shorts\/|embed\/))([\w-]{11})/) || [])[1];
+const host = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
+
 export async function viewProjects(v) {
   const me = state.me; const staff = isStaff(me);
   const [projects, people] = await Promise.all([db.listProjects({ school_id: state.schoolId }), db.listProfiles({ school_id: state.schoolId })]);
   const name = id => people.find(p => p.id === id)?.full_name || '';
+  const commentsOn = () => state.school?.comments_on !== false;
   let filter = 'all';
-  v.innerHTML = `<div class="row between"><h2 class="page-title">🖼️ معرض المشاريع</h2>${staff ? '' : '<button class="btn" data-add>＋ مشروع جديد</button>'}</div>
+  v.innerHTML = `<div class="row between"><h2 class="page-title">🖼️ معرض المشاريع</h2>${staff ? '<button class="btn ghost sm" data-cmt></button>' : '<button class="btn" data-add>＋ مشروع جديد</button>'}</div>
     <div class="seg" data-f><button data-v="all" class="on">الكل</button><button data-v="mine">${staff ? 'تحتاج تعليق' : 'مشاريعي'}</button></div><div class="gallery"></div>`;
+  const cmtBtn = $('[data-cmt]', v);
+  const drawCmt = () => { if (cmtBtn) cmtBtn.textContent = commentsOn() ? '💬 تعليقات الطالبات: مفتوحة — اقفليها' : '🔒 تعليقات الطالبات: مقفلة — افتحيها'; };
+  if (cmtBtn) { drawCmt(); cmtBtn.onclick = async () => { try { const on = !commentsOn(); await db.setSchoolComments(state.schoolId, on); if (state.school) state.school.comments_on = on; drawCmt(); toast(on ? 'فُتحت التعليقات للطالبات' : 'قُفلت التعليقات على كل الطالبات', 'ok'); } catch (e) { toast(e.message, 'err'); } }; }
+  const thumb = p => { const k = p.kind || 'image';
+    if (k === 'image') return `<img data-path="${esc(p.image_path)}" alt="${esc(p.title)}" loading="lazy">`;
+    if (k === 'video') return `<video data-path="${esc(p.image_path)}" muted playsinline preload="metadata"></video><span class="g-kind">🎬</span>`;
+    if (k === 'link' && ytId(p.link_url)) return `<img src="https://img.youtube.com/vi/${ytId(p.link_url)}/hqdefault.jpg" alt="" loading="lazy"><span class="g-kind">▶️</span>`;
+    return `<div class="g-file"><span>${KINDS[k].ic}</span><small class="en">${k === 'link' ? esc(host(p.link_url)) : 'PDF'}</small></div>`; };
   const draw = () => {
     const list = projects.filter(p => filter === 'all' || (staff ? !p.teacher_comment : p.student_id === me.id));
-    $('.gallery', v).innerHTML = list.map(p => `<button class="g-item" data-id="${p.id}"><img data-path="${esc(p.image_path)}" alt="${esc(p.title)}" loading="lazy">
-      <div class="g-cap"><b>${esc(p.title)}</b><small>${esc(name(p.student_id))}</small><span>❤️ ${p.likes}${p.teacher_comment ? ' • 💬' : ''}</span></div></button>`).join('')
+    $('.gallery', v).innerHTML = list.map(p => `<button class="g-item" data-id="${p.id}">${thumb(p)}
+      <div class="g-cap"><b>${esc(p.title)}</b><small>${esc(name(p.student_id))}</small><span>❤️ ${p.likes}${p.comments ? ` • 💬 ${p.comments}` : ''}${p.teacher_comment ? ' • 👩‍🏫' : ''}</span></div></button>`).join('')
       || empty('🎨', staff ? 'لا توجد مشاريع' : 'انشري أول مشروع لك واحصلي على 20 نقطة!');
     hydrateMedia(v);
     $$('.g-item', v).forEach(b => b.onclick = () => open(projects.find(p => p.id === b.dataset.id)));
   };
-  const open = (p) => {
+  const media = p => { const k = p.kind || 'image';
+    if (k === 'image') return `<img class="p-img" data-path="${esc(p.image_path)}">`;
+    if (k === 'video') return `<video class="p-img" data-path="${esc(p.image_path)}" controls playsinline preload="metadata"></video>`;
+    if (k === 'pdf') return `<div class="p-file">📄 <a class="btn" data-open-pdf="${esc(p.image_path)}" target="_blank" rel="noopener">فتح ملف الـ PDF</a></div>`;
+    const y = ytId(p.link_url);
+    return `${y ? `<div class="p-yt"><iframe src="https://www.youtube-nocookie.com/embed/${y}" allowfullscreen loading="lazy"></iframe></div>` : ''}<div class="p-file">🔗 <a class="btn ghost" href="${esc(p.link_url)}" target="_blank" rel="noopener noreferrer">فتح الرابط <small class="en">${esc(host(p.link_url))}</small></a></div>`; };
+  const open = async (p) => {
     const can = staff || p.student_id === me.id;
-    const m = modal(`<img class="p-img" data-path="${esc(p.image_path)}"><h3>${esc(p.title)}</h3><p class="muted">${esc(name(p.student_id))} • ${esc(className(p.class_id))} • ${fmtDate(p.created_at)}</p>
+    const m = modal(`${media(p)}<h3>${esc(p.title)}</h3><p class="muted">${esc(name(p.student_id))} • ${esc(className(p.class_id))} • ${fmtDate(p.created_at)}</p>
       ${p.description ? `<p>${esc(p.description)}</p>` : ''}
       <div class="row"><button class="btn ghost like ${p.liked ? 'on' : ''}" data-like>${p.liked ? '❤️' : '🤍'} ${p.likes}</button>${can ? '<button class="btn ghost danger-t" data-del>🗑️ حذف</button>' : ''}</div>
       ${p.teacher_comment ? `<div class="t-comment">👩‍🏫 ${esc(p.teacher_comment)}</div>` : ''}
-      ${staff ? `<textarea class="input" rows="2" placeholder="تعليق المعلمة…" data-c>${esc(p.teacher_comment || '')}</textarea><button class="btn" data-save>حفظ التعليق</button>` : ''}`, { wide: true });
+      ${staff ? `<textarea class="input" rows="2" placeholder="تعليق المعلمة…" data-c>${esc(p.teacher_comment || '')}</textarea><button class="btn" data-save>حفظ تعليق المعلمة</button>` : ''}
+      <h4 class="sec-title">💬 تعليقات الزميلات</h4><div class="p-comments" data-list><div class="spin"></div></div><div data-form></div>`, { wide: true });
     hydrateMedia(m.el);
+    const pdf = $('[data-open-pdf]', m.el); if (pdf) db.mediaUrl(pdf.dataset.openPdf).then(u => { if (u) pdf.href = u; });
     $('[data-like]', m.el).onclick = async (e) => { await db.toggleLike(p.id); p.liked = !p.liked; p.likes += p.liked ? 1 : -1; e.currentTarget.innerHTML = `${p.liked ? '❤️' : '🤍'} ${p.likes}`; draw(); };
     const del = $('[data-del]', m.el); if (del) del.onclick = async () => { if (!await confirmBox('حذف المشروع؟', 'حذف')) return; await db.deleteProject(p.id); projects.splice(projects.indexOf(p), 1); m.close(); draw(); };
     const sv = $('[data-save]', m.el); if (sv) sv.onclick = async () => { p.teacher_comment = $('[data-c]', m.el).value.trim(); await db.commentProject(p.id, p.teacher_comment); toast('تم الحفظ', 'ok'); m.close(); draw(); };
+    // تعليقات الطالبات
+    const canWrite = staff || (commentsOn() && me.can_comment !== false);
+    const drawComments = async () => {
+      const cs = await db.listComments(p.id); p.comments = cs.length;
+      $('[data-list]', m.el).innerHTML = cs.map(c => `<div class="p-cmt"><b>${esc(name(c.user_id) || '—')}</b> <small class="muted">${fmtDate(c.created_at)}</small>
+        ${staff || c.user_id === me.id ? `<button class="x-btn" data-dc="${c.id}" title="حذف">✕</button>` : ''}<div dir="auto">${esc(c.body)}</div></div>`).join('') || '<p class="muted small">لا توجد تعليقات بعد — كوني أول من يشجّع زميلتها 🌟</p>';
+      $$('[data-dc]', m.el).forEach(b => b.onclick = async () => { await db.deleteComment(b.dataset.dc); drawComments(); draw(); });
+    };
+    $('[data-form]', m.el).innerHTML = canWrite ? `<div class="row"><input class="input grow" data-cb maxlength="300" placeholder="اكتبي تعليقاً لطيفاً… ✨"><button class="btn" data-send>إرسال</button></div>`
+      : `<p class="muted small">🔒 ${!commentsOn() ? 'التعليقات مقفلة حالياً' : 'التعليق غير متاح لحسابك حالياً'}</p>`;
+    const send = $('[data-send]', m.el);
+    if (send) send.onclick = async () => { const inp = $('[data-cb]', m.el); const b = inp.value.trim(); if (!b) return;
+      send.disabled = true; try { await db.addComment(p.id, b); inp.value = ''; await drawComments(); draw(); } catch (e) { toast(e.message, 'err'); } send.disabled = false; };
+    drawComments();
   };
   $$('[data-f] button', v).forEach(b => b.onclick = () => { $$('[data-f] button', v).forEach(x => x.classList.toggle('on', x === b)); filter = b.dataset.v; draw(); });
   const add = $('[data-add]', v);
   if (add) add.onclick = () => {
-    const m = modal(`<h3>🎨 مشروع جديد</h3><label class="drop"><input type="file" accept="image/*" hidden data-file><img class="preview hidden"><span>📷 اختاري صورة المشروع</span></label>
+    let kind = 'image', blob = null;
+    const m = modal(`<h3>🎨 مشروع جديد</h3><div class="seg" data-k>${Object.entries(KINDS).map(([k, x]) => `<button data-v="${k}" class="${k === 'image' ? 'on' : ''}">${x.ic} ${x.t}</button>`).join('')}</div>
+      <label class="drop" data-drop><input type="file" hidden data-file><img class="preview hidden"><span data-dl></span></label>
+      <input class="input en hidden" dir="ltr" data-link placeholder="https://youtu.be/... أو رابط درايف">
       <input class="input" placeholder="عنوان المشروع" data-t maxlength="80"><textarea class="input" rows="3" placeholder="وصف قصير (اختياري) — يمكن بالإنجليزية!" data-d maxlength="500"></textarea>
       <button class="btn big" data-up>نشر المشروع 🚀</button>`);
-    let blob = null;
-    $('[data-file]', m.el).onchange = async (e) => { const f = e.target.files[0]; if (!f) return; try { blob = await compressImage(f); const pv = $('.preview', m.el); pv.src = URL.createObjectURL(blob); pv.classList.remove('hidden'); $('.drop span', m.el).textContent = 'تغيير الصورة'; } catch (er) { toast(er.message, 'err'); } };
+    const fi = $('[data-file]', m.el), pv = $('.preview', m.el), dl = $('[data-dl]', m.el);
+    const setKind = k => { kind = k; blob = null; fi.value = ''; pv.classList.add('hidden');
+      $$('[data-k] button', m.el).forEach(b => b.classList.toggle('on', b.dataset.v === k));
+      $('[data-drop]', m.el).classList.toggle('hidden', k === 'link'); $('[data-link]', m.el).classList.toggle('hidden', k !== 'link');
+      fi.accept = { image: 'image/*', pdf: 'application/pdf', video: 'video/mp4,video/quicktime,video/webm' }[k] || '';
+      dl.textContent = { image: '📷 اختاري صورة المشروع', pdf: '📄 اختاري ملف PDF (حتى 10 ميجا)', video: '🎬 اختاري فيديو قصير (حتى 50 ميجا ≈ دقيقة إلى دقيقتين)' }[k] || ''; };
+    $$('[data-k] button', m.el).forEach(b => b.onclick = () => setKind(b.dataset.v)); setKind('image');
+    fi.onchange = async (e) => { const f = e.target.files[0]; if (!f) return;
+      try {
+        if (kind === 'image') { blob = await compressImage(f); pv.src = URL.createObjectURL(blob); pv.classList.remove('hidden'); dl.textContent = 'تغيير الصورة'; return; }
+        if (f.size > MAXMB[kind] * 1024 * 1024) { blob = null; fi.value = ''; return toast(`الملف أكبر من ${MAXMB[kind]} ميجا${kind === 'video' ? ' — قصّري الفيديو أو ارفعيه يوتيوب وحطّي الرابط' : ''}`, 'err'); }
+        blob = f; dl.textContent = `✅ ${f.name} (${(f.size / 1048576).toFixed(1)} ميجا)`;
+      } catch (er) { toast(er.message, 'err'); } };
     $('[data-up]', m.el).onclick = async (e) => {
-      const title = $('[data-t]', m.el).value.trim(); if (!blob) return toast('اختاري صورة', 'err'); if (!title) return toast('اكتبي عنواناً', 'err');
-      e.target.disabled = true; e.target.textContent = 'جارٍ الرفع…';
-      try { const p = await db.addProject({ title, description: $('[data-d]', m.el).value.trim(), blob }); projects.unshift({ ...p, likes: 0, liked: false }); state.me = await db.getSession(); m.close(); draw(); toast('تم النشر! +20 نقطة 🎉', 'ok'); }
+      const title = $('[data-t]', m.el).value.trim(); const link = $('[data-link]', m.el).value.trim();
+      if (kind === 'link') { if (!/^https:\/\/\S+\.\S+/i.test(link)) return toast('اكتبي رابطاً صحيحاً يبدأ بـ https://', 'err'); }
+      else if (!blob) return toast('اختاري الملف', 'err');
+      if (!title) return toast('اكتبي عنواناً', 'err');
+      e.target.disabled = true; e.target.textContent = kind === 'video' ? 'جارٍ رفع الفيديو… لا تقفلي الصفحة' : 'جارٍ الرفع…';
+      try { const p = await db.addProject({ title, description: $('[data-d]', m.el).value.trim(), blob: kind === 'link' ? null : blob, kind, link_url: kind === 'link' ? link : null });
+        projects.unshift({ kind, ...p, likes: 0, liked: false, comments: 0 }); state.me = await db.getSession(); m.close(); draw(); toast('تم النشر! +20 نقطة 🎉', 'ok'); }
       catch (er) { toast(er.message, 'err'); e.target.disabled = false; e.target.textContent = 'نشر المشروع 🚀'; }
     };
   };

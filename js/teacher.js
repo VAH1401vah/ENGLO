@@ -6,6 +6,7 @@ import { MODES, availableModes, parseWords, wordsToText } from './activities.js'
 import { printWorksheet, printLoginCards } from './print.js';
 import { speak } from './speech.js';
 import { CONFIG } from './config.js';
+import { sortLists } from './student.js';
 
 export const GRADES = (CONFIG.CURRICULUM || []).map(c => c.grade);
 const pct = (a) => a.total ? Math.round(a.score / a.total * 100) : 0;
@@ -77,7 +78,9 @@ async function studentModal(s, refresh) {
     <div class="stats small">${[['⭐', s.points, 'نقطة'], ['🎯', st.attempts, 'نشاط'], ['📊', st.avg + '%', 'متوسط'], ['🏅', st.badges.length, 'وسام']].map(([i, n, t]) => `<div class="stat"><span>${i}</span><b>${n}</b><small>${t}</small></div>`).join('')}</div>
     <div class="row wrap"><button class="btn" data-bonus>🎁 نقاط مكافأة</button><button class="btn ghost" data-cert>🎓 شهادة</button><a class="btn ghost" href="#/progress/${s.id}">📈 التفاصيل</a><a class="btn ghost" href="#/messages/${s.id}">💬 رسالة</a></div>
     <div class="row wrap"><label class="muted small">نقل لفصل:</label><select class="input sm" data-move>${state.classes.map(c => `<option value="${c.id}" ${c.id === s.class_id ? 'selected' : ''}>${esc(className(c.id))}</option>`).join('')}</select>
-      <button class="btn ghost" data-rename>✏️ الاسم</button><button class="btn ghost danger-t" data-del>🗑️ حذف</button></div>`, { wide: true });
+      <button class="btn ghost" data-rename>✏️ الاسم</button><button class="btn ghost danger-t" data-del>🗑️ حذف</button></div>
+    <label class="check box"><input type="checkbox" data-cc ${s.can_comment === false ? '' : 'checked'}> 💬 تقدر تعلّق على مشاريع زميلاتها</label>`, { wide: true });
+  $('[data-cc]', m.el).onchange = async (e) => { try { await db.updateProfile(s.id, { can_comment: e.target.checked }); s.can_comment = e.target.checked; toast(e.target.checked ? 'تم السماح بالتعليق' : 'تم قفل التعليق لهذه الطالبة', 'ok'); } catch (er) { toast(er.message, 'err'); e.target.checked = !e.target.checked; } };
   $$('a', m.el).forEach(a => a.addEventListener('click', () => m.close()));
   $('[data-bonus]', m.el).onclick = async () => { const n = await promptBox('عدد النقاط', { type: 'number', value: '10' }); if (!n || isNaN(+n)) return;
     const r = await promptBox('السبب', { value: 'مشاركة متميزة في الحصة', okText: 'منح' }); await db.awardPoints({ student_id: s.id, points: +n, reason: r || 'مكافأة' }); toast(`+${n} نقطة لـ ${s.full_name}`, 'ok'); m.close(); refresh(); };
@@ -90,10 +93,15 @@ async function studentModal(s, refresh) {
 
 // ============== قوائم الكلمات ==============
 export async function viewTLists(v) {
-  const lists = await db.listWordLists({ school_id: state.schoolId });
+  const [raw, units] = await Promise.all([db.listWordLists({ school_id: state.schoolId }), db.listUnits({ school_id: state.schoolId })]);
+  const lists = sortLists(raw);
+  const gk = l => l.extras?.exam ? 'exam|' + (l.grade || '') : l.grade ? `${l.grade}|${l.unit_no}` : 'other';
+  const ghead = l => { if (l.extras?.exam) return `🎯 نماذج الاختبارات النهائية والمركزية ${l.grade ? '— ' + esc(l.grade) : ''}`; if (!l.grade) return '📦 قوائم أخرى';
+    const u = units.find(x => x.grade === l.grade && x.no === l.unit_no) || {}; return `${esc(l.grade)} — ${esc(u.icon || '📘')} <span class="en">Unit ${l.unit_no}</span> <bdi>${esc(u.title || '')}</bdi>`; };
+  let prev = null;
   v.innerHTML = `<div class="row between"><h2 class="page-title">📚 قوائم الكلمات</h2><div class="row"><a class="btn ai-btn" href="#/t/ai">🤖 من ملف PDF</a><a class="btn ghost" href="#/t/list/new">＋ قائمة يدوية</a></div></div>
     <div class="table-wrap"><table class="tbl"><tr><th>القائمة</th><th>الوحدة</th><th>الفصل</th><th>الكلمات</th><th>الأنشطة المتاحة</th><th></th></tr>
-    ${lists.map(l => `<tr><td><b>${esc(l.title)}</b></td><td>${l.grade ? `${esc(l.grade)} • <span class="en">Unit ${l.unit_no}</span>` : esc(l.unit || '—')}</td><td>${l.class_id ? esc(className(l.class_id)) : 'كل الفصول'}</td><td>${l.words.length}</td>
+    ${lists.map(l => `${gk(l) !== prev ? `<tr class="grp-row"><td colspan="6">${ghead(l)}</td></tr>` : ''}${(prev = gk(l), '')}<tr><td><b>${esc(l.title)}</b></td><td>${l.extras?.exam ? '🎯 نموذج اختبار' : l.grade && l.unit_no ? `${esc(l.grade)} • <span class="en">Unit ${l.unit_no}</span>` : esc(l.unit || '—')}</td><td>${l.class_id ? esc(className(l.class_id)) : 'كل الفصول'}</td><td>${l.words.length}</td>
       <td>${availableModes(l.words, l.extras).map(m => MODES[m].icon).join(' ')}</td>
       <td class="nowrap"><a class="btn sm ghost" href="#/t/list/${l.id}">✏️</a><a class="btn sm ghost" href="#/list/${l.id}">👁️</a><button class="btn sm ghost" data-ws="${l.id}">🖨️ ورقة عمل</button></td></tr>`).join('')}</table></div>
     ${lists.length ? '' : empty('📚', 'أنشئي أول قائمة كلمات')}`;
@@ -120,6 +128,7 @@ export async function viewTListEdit(v, { id }, draft = null) {
   const l = draft || (id === 'new' ? { title: '', unit: '', class_id: null, words: [], extras: {}, ...(state.listPreset || {}) } : await db.getWordList(id));
   state.listPreset = null;
   if (!l) return v.innerHTML = empty('🤷', 'غير موجودة');
+  if (!draft && l.extras?.exam) return viewTExamEdit(v, { id }, l);
   const CURR = CONFIG.CURRICULUM || []; const unitsOf = g => (CURR.find(c => c.grade === g)?.units || 8);
   const isNew = !l.id; const ex = l.extras || {};
   v.innerHTML = `<a class="back" href="#/t/lists">→ القوائم</a><h2 class="page-title">${draft ? '🤖 راجعي ما أنشأه الذكاء الاصطناعي' : isNew ? '＋ قائمة جديدة' : '✏️ تعديل القائمة'}</h2>
@@ -140,6 +149,7 @@ export async function viewTListEdit(v, { id }, draft = null) {
       <textarea class="input en" dir="ltr" rows="6" data-questions placeholder="She ___ to school every day. | goes | go | going | gone">${esc(questionsToText(ex.questions))}</textarea></details>
     <div class="preview-modes muted small"></div>
     <label class="check box"><input type="checkbox" data-shared ${l.shared ? 'checked' : ''}> 📚 مشاركة هذه القائمة في <b>مكتبة المدارس</b> (تقدر المدارس الأخرى تنسخها)</label>
+    ${isNew && state.me.role === 'admin' ? '<label class="check box"><input type="checkbox" data-allsch> 🏫 أضيفيها لكل المدارس (نسخة لكل مدرسة)</label>' : ''}
     <div class="row"><button class="btn big" data-save>💾 حفظ</button>${!isNew ? '<button class="btn ghost danger-t" data-del>🗑️ حذف القائمة</button>' : ''}</div>`;
   const ta = $('[data-words]', v), tr = $('[data-riddles]', v), tq = $('[data-questions]', v), pv = $('.preview-modes', v);
   const gSel = $('[data-grade]', v), uSel = $('[data-unitno]', v);
@@ -154,37 +164,116 @@ export async function viewTListEdit(v, { id }, draft = null) {
     const obj = { ...(isNew ? {} : { id: l.id }), school_id: state.schoolId, title, unit: $('[data-unit]', v).value.trim() || null, class_id: $('[data-cls]', v).value || null, words, extras,
       grade: gSel.value || null, unit_no: gSel.value ? +uSel.value : null, shared: $('[data-shared]', v).checked };
     e.target.disabled = true;
-    try { await db.saveWordList(obj); toast('تم الحفظ ✅ الألعاب جاهزة للطالبات', 'ok');
+    obj.extras = { ...(l.extras || {}), ...extras };
+    try { await saveToSchools(obj, $('[data-allsch]', v)?.checked); toast('تم الحفظ ✅ الألعاب جاهزة للطالبات', 'ok');
       if (obj.grade) go(`t/unit/${CURR.findIndex(c => c.grade === obj.grade)}/${obj.unit_no}`); else go('t/lists'); } catch (er) { toast(er.message, 'err'); e.target.disabled = false; }
   };
   const d = $('[data-del]', v); if (d) d.onclick = async () => { if (!await confirmBox('حذف القائمة والمهام المرتبطة بها؟', 'حذف')) return; await db.deleteWordList(l.id); go('t/lists'); };
 }
 
+// حفظ القائمة في المدرسة الحالية، أو نسخة لكل مدرسة (للمشرفة)
+async function saveToSchools(obj, all) {
+  if (!all) return db.saveWordList(obj);
+  const schools = await db.listSchools();
+  const { id, ...rest } = obj; // eslint-disable-line no-unused-vars
+  for (const s of schools) await db.saveWordList({ ...rest, school_id: s.id, class_id: null });
+}
+
+// ============== محرّر نموذج الاختبار (قراءة + قواعد + مفردات + إملاء + تعبير) ==============
+const SKILL_AR = { grammar: '✏️ القواعد', vocabulary: '📚 المفردات', spelling: '🔤 الإملاء' };
+export async function viewTExamEdit(v, { id }, draft = null) {
+  const l = draft || (id === 'new' ? { title: '', words: [], extras: { exam: true } } : await db.getWordList(id));
+  if (!l) return v.innerHTML = empty('🤷', 'غير موجود');
+  const isNew = !l.id; const ex = l.extras || {}; const CURR = CONFIG.CURRICULUM || [];
+  const reading = (ex.reading || []).length ? ex.reading : [{ passage: '', questions: [] }];
+  const qOf = s => (ex.questions || []).filter(q => (q.skill || 'grammar') === s);
+  const rBlock = (r, i) => `<div class="box r-block"><b>📖 قطعة القراءة ${i + 1}</b><textarea class="input en" dir="ltr" rows="5" data-pass placeholder="Paste the reading passage here...">${esc(r.passage || '')}</textarea>
+    <div class="muted small">أسئلة القطعة — صح/خطأ هكذا: <span class="en" dir="ltr">True or False: ... | True | False</span></div>
+    <textarea class="input en" dir="ltr" rows="5" data-rq placeholder="What is Flipper? | a dolphin | a cat | a turtle | a fish">${esc(questionsToText(r.questions))}</textarea></div>`;
+  v.innerHTML = `<a class="back" href="#/exams">→ النماذج</a><h2 class="page-title">${draft && isNew ? '🤖 راجعي نموذج الاختبار' : isNew ? '＋ نموذج اختبار' : '✏️ تعديل النموذج'}</h2>
+    ${draft && isNew ? '<p class="box ai-note">✨ هذا ما استخرجه الذكاء الاصطناعي وحلّه — راجعي الإجابات (الإجابة الصحيحة دائماً أول خيار بعد السؤال) ثم احفظي.</p>' : ''}
+    <div data-exform><div class="form-grid"><label>العنوان<input class="input" data-title value="${esc(l.title || '')}" placeholder="🎯 نموذج 15 — Jana's Friend"></label>
+      <label>المرحلة<select class="input" data-grade>${CURR.map(c => `<option value="${esc(c.grade)}" ${c.grade === (l.grade || CURR[0]?.grade) ? 'selected' : ''}>${esc(c.grade)}</option>`).join('')}</select></label></div>
+    <div class="code en" dir="ltr">question | correct answer | wrong 1 | wrong 2 | wrong 3</div>
+    <div data-reads>${reading.map(rBlock).join('')}</div><button class="btn ghost sm" data-addr>＋ قطعة قراءة أخرى</button>
+    ${['grammar', 'vocabulary', 'spelling'].map(s => `<div class="box"><b>${SKILL_AR[s]}</b><textarea class="input en" dir="ltr" rows="6" data-sk="${s}">${esc(questionsToText(qOf(s)))}</textarea></div>`).join('')}
+    <div class="box"><b>📝 التعبير</b> <span class="muted small">(كل موضوع في سطر)</span><textarea class="input en" dir="ltr" rows="3" data-writing>${esc((ex.writing || []).join('\n'))}</textarea></div>
+    <details class="box"><summary>🖼️ كلمات النموذج (للألعاب — اختياري) — ${l.words?.length || 0}</summary><textarea class="input en" dir="ltr" rows="5" data-words>${esc(wordsToText(l.words || []))}</textarea></details>
+    </div><div class="preview-modes muted small" data-cnt></div>
+    ${isNew && state.me.role === 'admin' ? '<label class="check box"><input type="checkbox" data-allsch> 🏫 أضيفيه لكل المدارس (نسخة لكل مدرسة)</label>' : ''}
+    <div class="row"><button class="btn big" data-save>💾 حفظ النموذج</button>${!isNew ? '<button class="btn ghost danger-t" data-del>🗑️ حذف</button>' : ''}</div>`;
+  const read = () => {
+    const reading = $$('.r-block', v).map(b => ({ passage: $('[data-pass]', b).value.trim(), questions: parseQuestions($('[data-rq]', b).value) })).filter(r => r.passage || r.questions.length);
+    const questions = ['grammar', 'vocabulary', 'spelling'].flatMap(s => parseQuestions($(`[data-sk="${s}"]`, v).value).map(q => ({ ...q, skill: s })));
+    const writing = $('[data-writing]', v).value.split('\n').map(x => x.trim()).filter(Boolean);
+    return { words: parseWords($('[data-words]', v).value), extras: { ...ex, exam: true, reading, questions, writing, riddles: ex.riddles || [] } };
+  };
+  const upd = () => { const r = read(); const n = r.extras.questions.length + r.extras.reading.reduce((a, x) => a + x.questions.length, 0);
+    $('[data-cnt]', v).textContent = `${n} سؤال • ${r.extras.reading.length} قطعة قراءة • ${r.extras.writing.length} موضوع تعبير • ${r.words.length} كلمة`; };
+  const form = $('[data-exform]', v); form.oninput = upd; upd();
+  $('[data-addr]', v).onclick = () => { $('[data-reads]', v).insertAdjacentHTML('beforeend', rBlock({ passage: '', questions: [] }, $$('.r-block', v).length)); };
+  $('[data-save]', v).onclick = async (e) => {
+    const { words, extras } = read(); let title = $('[data-title]', v).value.trim();
+    if (!title) return toast('اكتبي عنوان النموذج', 'err');
+    const n = extras.questions.length + extras.reading.reduce((a, x) => a + x.questions.length, 0); if (n < 3) return toast('أضيفي 3 أسئلة على الأقل', 'err');
+    if (!title.startsWith('🎯')) title = '🎯 ' + title;
+    const obj = { ...(isNew ? {} : { id: l.id }), school_id: state.schoolId, title, unit: 'الاستعداد للاختبار النهائي', class_id: null, words, extras, grade: $('[data-grade]', v).value, unit_no: null, shared: false };
+    e.target.disabled = true;
+    try { await saveToSchools(obj, $('[data-allsch]', v)?.checked); toast('تم حفظ النموذج ✅', 'ok'); go('exams'); } catch (er) { toast(er.message, 'err'); e.target.disabled = false; }
+  };
+  const d = $('[data-del]', v); if (d) d.onclick = async () => { if (!await confirmBox('حذف النموذج؟', 'حذف')) return; await db.deleteWordList(l.id); go('exams'); };
+}
+
 // ============== الذكاء الاصطناعي: من ملف إلى ألعاب ==============
-export async function viewTAI(v) {
+export async function viewTAI(v, params = {}) {
   const preset = state.listPreset; state.listPreset = null;
-  v.innerHTML = `<a class="back" href="#/t/lists">→ القوائم</a><h2 class="page-title">🤖 حوّلي ملفك إلى ألعاب</h2>${preset ? `<p class="box ai-note">📍 سيُضاف إلى: ${esc(preset.grade)} — Unit ${preset.unit_no}</p>` : ''}
-    <p class="muted">ارفعي ورقة عمل أو اختباراً أو صفحة من الكتاب، وسيستخرج الذكاء الاصطناعي الكلمات ومعانيها وجملاً وتصنيفات، ويصنع ألغازاً وأسئلة. بعدها تتولّد كل الألعاب تلقائياً.</p>
+  let mode = params.mode === 'exam' ? 'exam' : 'unit';
+  const CURR = CONFIG.CURRICULUM || [];
+  v.innerHTML = `<a class="back" href="#/t/lists">→ القوائم</a><h2 class="page-title">🤖 الذكاء الاصطناعي: من ملف إلى محتوى</h2>
+    <div class="seg" data-mode><button data-v="unit" class="${mode === 'unit' ? 'on' : ''}">📚 محتوى وحدة</button><button data-v="exam" class="${mode === 'exam' ? 'on' : ''}">🎯 نموذج اختبار</button></div>
+    <p class="muted" data-help></p>
+    ${preset ? `<p class="box ai-note">📍 سيُضاف إلى: ${esc(preset.grade)} — Unit ${preset.unit_no}</p>` : ''}
     <label class="drop big-drop"><input type="file" accept="application/pdf,image/*" hidden data-file><span class="drop-ic">📄</span><span data-fname>اختاري ملف PDF أو صورة (حتى 4 ميجا)</span></label>
     <details class="box"><summary>أو الصقي نصاً بدلاً من الملف</summary><textarea class="input en" dir="ltr" rows="6" data-text placeholder="Paste the lesson text or word list here..."></textarea></details>
-    <div class="form-grid"><label>المرحلة<select class="input" data-level><option>Grade 7 (1st intermediate)</option><option>Grade 8 (2nd intermediate)</option><option>Grade 9 (3rd intermediate)</option><option>Elementary</option><option>Secondary</option></select></label></div>
-    <label class="check"><input type="checkbox" value="riddles" checked> 🧠 اصنع ألغازاً</label>
-    <label class="check"><input type="checkbox" value="questions" checked> ❓ اصنع أسئلة اختيار ومسابقة</label>
-    <button class="btn big" data-go>✨ حوّليه الآن</button><div class="ai-progress hidden"><div class="spin"></div><span>جارٍ قراءة الملف وصنع الأنشطة…</span></div>`;
+    <div class="form-grid"><label>المرحلة<select class="input" data-grade>${CURR.map(c => `<option value="${esc(c.grade)}" ${c.grade === preset?.grade ? 'selected' : ''}>${esc(c.grade)} — ${esc(c.book)}</option>`).join('')}</select></label>
+      <label data-unitwrap>الوحدة<select class="input" data-unitno></select></label></div>
+    <div data-unitopts><label class="check"><input type="checkbox" value="riddles" checked> 🧠 اصنع ألغازاً</label>
+      <label class="check"><input type="checkbox" value="questions" checked> ❓ اصنع أسئلة اختيار (ويحل أسئلة الملف)</label></div>
+    <button class="btn big" data-go>✨ حوّليه الآن</button><div class="ai-progress hidden"><div class="spin"></div><span>جارٍ قراءة الملف…</span></div>`;
+  const gSel = $('[data-grade]', v), uSel = $('[data-unitno]', v);
+  const fillUnits = () => { const n = CURR.find(c => c.grade === gSel.value)?.units || 8; uSel.innerHTML = Array.from({ length: n }, (_, i) => `<option value="${i + 1}" ${preset?.unit_no === i + 1 ? 'selected' : ''}>Unit ${i + 1}</option>`).join(''); };
+  gSel.onchange = fillUnits; fillUnits();
+  const drawMode = () => { $$('[data-mode] button', v).forEach(b => b.classList.toggle('on', b.dataset.v === mode));
+    $('[data-help]', v).textContent = mode === 'exam'
+      ? 'ارفعي نموذج اختبار نهائي أو مركزي (بإجابة أو بدونها): يستخرج قطعة القراءة وأسئلتها، والقواعد والمفردات والإملاء، وموضوع التعبير، ويحلّ الأسئلة — ويصير نموذجاً في قسم «الاستعداد للاختبارات».'
+      : 'ارفعي صفحة كلمات أو ورقة عمل أو اختباراً قصيراً لوحدة: يستخرج الكلمات ومعانيها وجملاً وتصنيفات (لكل الألعاب)، ويصنع ألغازاً وأسئلة ويحلّ أسئلة الملف — وتنحفظ كقسم داخل الوحدة.';
+    $('[data-unitwrap]', v).classList.toggle('hidden', mode === 'exam' || !!preset); $('[data-unitopts]', v).classList.toggle('hidden', mode === 'exam'); };
+  $$('[data-mode] button', v).forEach(b => b.onclick = () => { mode = b.dataset.v; drawMode(); }); drawMode();
   let file = null;
   $('[data-file]', v).onchange = (e) => { file = e.target.files[0] || null;
     if (file && file.size > 4 * 1024 * 1024) { toast('الملف أكبر من 4 ميجا — قسّميه أو صوّري صفحات منه', 'err'); file = null; }
     $('[data-fname]', v).textContent = file ? '✅ ' + file.name : 'اختاري ملف PDF أو صورة'; };
   $('[data-go]', v).onclick = async (e) => {
     const text = $('[data-text]', v).value.trim(); if (!file && !text) return toast('اختاري ملفاً أو الصقي نصاً', 'err');
-    const wants = $$('.check input', v).filter(x => x.checked).map(x => x.value);
+    const wants = $$('[data-unitopts] input', v).filter(x => x.checked).map(x => x.value);
+    const grade = gSel.value; const cur = CURR.find(c => c.grade === grade);
     e.target.disabled = true; const pr = $('.ai-progress', v); pr.classList.remove('hidden');
     try {
-      const r = await db.aiGenerate({ file, text, level: $('[data-level]', v).value, wants }, n => { $('span', pr).textContent = `✨ يكتب الأنشطة… (${n} حرف)`; });
-      const words = (r.words || []).filter(w => w.en);
-      if (!words.length) throw new Error('لم أجد كلمات إنجليزية في الملف');
-      viewTListEdit(v, { id: 'new' }, { title: r.title || '', unit: r.unit || '', class_id: null, words, ...(preset || {}),
-        extras: { riddles: (r.riddles || []).filter(x => x.clue && x.answer), questions: (r.questions || []).filter(q => q.q && q.answer && (q.options || []).length >= 2) } });
+      const r = await db.aiGenerate({ file, text, level: `${grade} (${cur?.book || ''})`, wants, mode }, n => { $('span', pr).textContent = `✨ يكتب… (${n} حرف)`; });
+      const okQ = q => q && q.q && q.answer && (q.options || []).length >= 2 && q.options.includes(q.answer);
+      if (mode === 'exam') {
+        const reading = (r.reading || []).map(x => ({ passage: x.passage || '', questions: (x.questions || []).filter(okQ) })).filter(x => x.passage || x.questions.length);
+        const questions = (r.questions || []).filter(okQ).map(q => ({ ...q, skill: ['grammar', 'vocabulary', 'spelling'].includes(q.skill) ? q.skill : 'grammar' }));
+        if (!questions.length && !reading.length) throw new Error('لم أجد أسئلة في الملف');
+        const nExams = (await db.listWordLists({ school_id: state.schoolId, grade })).filter(l => l.extras?.exam).length;
+        viewTExamEdit(v, { id: 'new' }, { title: `🎯 نموذج ${nExams + 1} — ${r.title || 'Exam'}`, grade, words: (r.words || []).filter(w => w.en),
+          extras: { exam: true, reading, questions, writing: (r.writing || []).filter(Boolean), riddles: [] } });
+      } else {
+        const words = (r.words || []).filter(w => w.en);
+        if (!words.length) throw new Error('لم أجد كلمات إنجليزية في الملف');
+        viewTListEdit(v, { id: 'new' }, { title: r.title || '', unit: r.unit || '', class_id: null, words, grade, unit_no: preset?.unit_no || +uSel.value,
+          extras: { riddles: (r.riddles || []).filter(x => x.clue && x.answer), questions: (r.questions || []).filter(okQ) } });
+      }
       window.scrollTo(0, 0);
     } catch (er) { toast(er.message, 'err'); e.target.disabled = false; pr.classList.add('hidden'); }
   };

@@ -346,3 +346,20 @@ label.check.box{display:flex;margin:12px 0}
 .ex-p .q{margin:6px 0;page-break-inside:avoid}.ex-p .opts{display:flex;flex-wrap:wrap;gap:4px 26px;padding-left:18px}
 .ex-p .passage-p{border:1.5px solid #ccc;border-radius:8px;padding:8px 12px;margin:6px 0}
 .ex-p .lines div{border-bottom:1px solid #999;height:26px}
+/* ترتيب الوحدات وأقسامها */
+.sec-no{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--p);color:#fff;font-weight:800;font-size:.95rem;font-family:var(--en)}
+.unit-group{margin-top:22px;border-bottom:2px solid var(--pl);padding-bottom:6px}
+.exam-link{display:block;margin:22px 0;text-align:center;font-weight:700;color:var(--p)}
+.grp-row td{background:var(--pl);font-weight:800;color:var(--p)}
+.ex-wrap{display:flex;flex-direction:column;gap:6px}.ex-wrap .card{flex:1}.ex-edit{align-self:flex-start}
+.r-block textarea{margin-top:6px}
+/* المشاريع: أنواع الملفات + التعليقات */
+.g-item{position:relative}
+.g-item video{width:100%;aspect-ratio:1;object-fit:cover;display:block;background:var(--pl)}
+.g-kind{position:absolute;top:8px;left:8px;background:rgba(27,42,107,.75);color:#fff;border-radius:10px;padding:2px 7px;font-size:.9rem}
+.g-file{aspect-ratio:1;display:grid;place-content:center;justify-items:center;gap:4px;background:var(--pl);font-size:3rem}.g-file small{font-size:.8rem;color:var(--mut)}
+.p-file{display:flex;align-items:center;gap:10px;font-size:1.6rem;margin:6px 0 10px}
+.p-yt{position:relative;aspect-ratio:16/9;border-radius:16px;overflow:hidden;background:#000;margin-bottom:8px}.p-yt iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+.p-comments{display:flex;flex-direction:column;gap:8px;margin:6px 0 10px;max-height:260px;overflow:auto}
+.p-cmt{background:var(--pl);border-radius:12px;padding:8px 12px;position:relative}.p-cmt div{margin-top:2px;line-height:1.6}
+.x-btn{position:absolute;top:6px;left:8px;border:0;background:none;color:var(--mut);cursor:pointer;font-size:.9rem}

@@ -14,7 +14,7 @@ const routes = {
   'login': viewLogin, 'signup': viewSignup, 'help': viewHelp,
   'home': (v) => isStaff(state.me) ? T.viewTeacherHome(v) : S.viewStudentHome(v),
   'lists': S.viewLists, 'list/:id': S.viewList, 'play/:list/:mode': S.viewPlay, 'activity/:id': S.viewActivity,
-  'games': S.viewGames, 'exams': E.viewExams, 'exam/:id': E.viewExam, 'mywords': S.viewMyWords, 'badges': S.viewBadges, 'progress': S.viewProgress, 'progress/:id': S.viewProgress,
+  'games': S.viewGames, 'exams': E.viewExams, 'exam/:id': E.viewExam, 't/exam/:id': T.viewTExamEdit, 't/ai/:mode': T.viewTAI, 'mywords': S.viewMyWords, 'badges': S.viewBadges, 'progress': S.viewProgress, 'progress/:id': S.viewProgress,
   'rank': X.viewRank, 'rank/:tab': X.viewRank, 'contests': K.viewContests, 'contest/:id': K.viewContest, 't/library': T.viewTLibrary, 'messages': X.viewMessages, 'messages/:with': X.viewMessages, 'projects': X.viewProjects,
   't/class/:id': T.viewClass, 't/lists': T.viewTLists, 't/list/:id': T.viewTListEdit, 't/activities': T.viewTActivities,
   't/recordings': T.viewTRecordings, 't/ai': T.viewTAI, 't/announcements': T.viewTAnnouncements,

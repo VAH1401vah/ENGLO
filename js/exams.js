@@ -30,13 +30,14 @@ const countQ = l => (l.extras?.questions?.length || 0) + (l.extras?.reading || [
 export async function viewExams(v) {
   const [ls, att] = await Promise.all([exams(), state.me.role === 'student' ? db.listAttempts({ student_id: state.me.id }) : []]);
   const best = id => att.filter(a => a.list_id === id && a.mode === 'exam').reduce((m, a) => Math.max(m, a.total ? Math.round(a.score / a.total * 100) : 0), -1);
-  v.innerHTML = `<h2 class="page-title">🎯 الاستعداد للاختبارات</h2>
+  const staff = isStaff(state.me);
+  v.innerHTML = `<div class="row between"><h2 class="page-title">🎯 الاستعداد للاختبارات</h2>${staff ? '<div class="row"><a class="btn ai-btn" href="#/t/ai/exam">🤖 نموذج من ملف</a><a class="btn ghost" href="#/t/exam/new">＋ يدوي</a></div>' : ''}</div>
     <div class="box exam-intro"><b>نماذج اختبارات نهائية حقيقية</b> — حلّيها كاملة مثل ورقة الاختبار: قطعة قراءة، قواعد، مفردات، وإملاء.
       بعد التسليم يطلع لك تقرير يوضح مستواك في كل مهارة، ونصائح للتحسين. 💪</div>
     <div class="cards-grid">${ls.map(l => { const b = best(l.id);
-      return `<a class="card exam-card" href="#/exam/${l.id}"><div class="ex-ic">🎯</div><b>${nice(l.title)}</b>
+      return `<div class="ex-wrap"><a class="card exam-card" href="#/exam/${l.id}"><div class="ex-ic">🎯</div><b>${nice(l.title)}</b>
         <div class="muted small">${countQ(l)} سؤال${l.extras.reading?.length ? ' • قطعة قراءة' : ''}${l.extras.writing?.length ? ' • تعبير' : ''}</div>
-        ${b >= 0 ? `<span class="score-pill ${b >= 70 ? 'g' : b >= 40 ? 'y' : 'r'}">أفضل نتيجة ${b}%</span>` : '<span class="pill">لم تبدئي بعد</span>'}</a>`; }).join('')
+        ${staff ? `<span class="pill">${esc(l.grade || '')}</span>` : b >= 0 ? `<span class="score-pill ${b >= 70 ? 'g' : b >= 40 ? 'y' : 'r'}">أفضل نتيجة ${b}%</span>` : '<span class="pill">لم تبدئي بعد</span>'}</a>${staff ? `<a class="btn sm ghost ex-edit" href="#/t/exam/${l.id}">✏️ تعديل</a>` : ''}</div>`; }).join('')
       || empty('📭', 'لا توجد نماذج اختبارات لمرحلتك بعد')}</div>`;
 }
 

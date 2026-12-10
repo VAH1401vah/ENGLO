@@ -23,7 +23,9 @@ export function modal(html, { wide = false, onClose } = {}) {
   wrap.className = 'modal-wrap';
   wrap.innerHTML = `<div class="modal ${wide ? 'wide' : ''}" role="dialog"><button class="modal-x" aria-label="إغلاق">✕</button>${html}</div>`;
   document.body.appendChild(wrap);
-  const close = () => { wrap.remove(); onClose && onClose(); };
+  const esc_ = e => { if (e.key === 'Escape' && wrap === [...document.querySelectorAll('.modal-wrap')].pop()) close(); };
+  const close = () => { if (!wrap.isConnected) return; wrap.remove(); document.removeEventListener('keydown', esc_); onClose && onClose(); };
+  document.addEventListener('keydown', esc_);
   wrap.addEventListener('click', e => { if (e.target === wrap) close(); });
   $('.modal-x', wrap).onclick = close;
   return { el: $('.modal', wrap), close };

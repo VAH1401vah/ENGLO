@@ -4,7 +4,7 @@ import { CONFIG } from './config.js';
 import { $, $$, esc, toast, empty, modal } from './ui.js';
 import { state, isStaff, isVisitor, go } from './core.js';
 import { MODES, availableModes } from './activities.js';
-import { listCard } from './student.js';
+import { listCard, sortLists } from './student.js';
 
 export const CUR = () => CONFIG.CURRICULUM || [];
 export const curFor = (grade) => CUR().find(c => c.grade === grade) || null;
@@ -16,7 +16,7 @@ const UNIT_ICONS = ['📘', '🌍', '🏠', '🍎', '⚽', '🎨', '✈️', '�
 
 // كل محتوى الوحدة: القوائم المدموجة (كلمات + ألغاز + أسئلة)
 export async function unitData(grade, no) {
-  const lists = (await db.listWordLists({ school_id: state.schoolId, grade, class_id: isStaff(state.me) ? undefined : state.me.class_id })).filter(l => l.unit_no === no);
+  const lists = sortLists((await db.listWordLists({ school_id: state.schoolId, grade, class_id: isStaff(state.me) ? undefined : state.me.class_id })).filter(l => l.unit_no === no && !l.extras?.exam));
   const words = []; const seen = new Set(); const extras = { riddles: [], questions: [] };
   lists.forEach(l => { (l.words || []).forEach(w => { if (!seen.has(w.en)) { seen.add(w.en); words.push(w); } });
     extras.riddles.push(...(l.extras?.riddles || [])); extras.questions.push(...(l.extras?.questions || [])); });
@@ -92,7 +92,7 @@ export async function viewUnit(v, { no, grade: gParam }) {
     <div class="stats small">${[['📖', words.length, 'كلمة'], ['🧠', extras.riddles.length, 'لغز'], ['❓', extras.questions.length, 'سؤال'], ['📝', uActs.length, 'مهمة']].map(([i, n, t]) => `<div class="stat"><span>${i}</span><b>${n}</b><small>${t}</small></div>`).join('')}</div>
     ${chLocked ? `<div class="challenge-btn locked"><span>🔒</span><div><b>تحدي الوحدة مقفل</b><small>اجتازي تحدي الوحدة السابقة أولاً — وتقدرين الآن تتدرّبين على كل محتوى هذه الوحدة 💪</small></div></div>`
       : `<a class="challenge-btn" href="#/play/${key}/unit"><span>🏆</span><div><b>تحدي الوحدة</b><small>${isVisitor() ? '👀 تجربة — النتيجة لا تُحفظ' : `أسئلة منوّعة من كل الوحدة — اجتازيها بـ ${Math.round((CONFIG.PASS_RATIO || 0.7) * 100)}٪ لتفتحي المحطة التالية`}</small></div></a>`}
-    <h3 class="sec-title">📖 قواميس الوحدة</h3><div class="cards-grid">${lists.map(listCard).join('')}</div>
+    <h3 class="sec-title">🗂️ أقسام الوحدة</h3><div class="cards-grid">${lists.map((l, i) => listCard(l, i)).join('')}</div>
     <h3 class="sec-title">🎮 العبي بكلمات الوحدة</h3>
     <div class="modes">${modes.map(m => `<a class="mode" href="#/play/${key}/${m}"><span>${MODES[m].icon}</span>${MODES[m].title}</a>`).join('')}</div>
     ${uActs.length ? `<h3 class="sec-title">📝 مهام الوحدة</h3>${uActs.map(a => `<a class="act-card" href="#/activity/${a.id}"><div class="act-ic">${a.kind === 'test' ? '📝' : '✏️'}</div><div class="grow"><b>${esc(a.title)}</b><div class="muted small">${a.question_count} سؤال</div></div><span class="go">ابدئي ←</span></a>`).join('')}` : ''}`}

@@ -210,12 +210,22 @@ function createLocalDB() {
 
     async listProjects({ school_id }) {
       const m = need();
-      return S.projects.filter(p => p.school_id === school_id).map(p => ({ ...p,
+      return S.projects.filter(p => p.school_id === school_id).map(p => ({ kind: 'image', ...p, comments: (S.pcomments || []).filter(c => c.project_id === p.id).length,
         likes: S.likes.filter(l => l.project_id === p.id).length, liked: S.likes.some(l => l.project_id === p.id && l.user_id === m.id) })).sort(byDate);
     },
-    async addProject({ title, description, blob }) {
-      const m = need(); const image_path = await putMedia(blob);
-      const p = { id: uuid(), student_id: m.id, school_id: m.school_id, class_id: m.class_id, title, description, image_path, teacher_comment: null, created_at: now() };
+    async listComments(project_id) { return (S.pcomments || []).filter(c => c.project_id === project_id).sort((a, b) => a.created_at.localeCompare(b.created_at)); },
+    async addComment(project_id, body) {
+      const m = need(); const p = S.projects.find(x => x.id === project_id); if (!p) throw new Error('المشروع غير موجود');
+      if (m.role === 'student') { if (S.schools.find(s => s.id === p.school_id)?.comments_on === false) throw new Error('التعليقات مقفلة حالياً');
+        if (m.can_comment === false) throw new Error('التعليق غير متاح لحسابك حالياً'); }
+      const c = { id: uuid(), project_id, user_id: m.id, school_id: p.school_id, body: String(body).trim().slice(0, 300), created_at: now() };
+      (S.pcomments ||= []).push(c); save(); return c;
+    },
+    async deleteComment(id) { S.pcomments = (S.pcomments || []).filter(c => c.id !== id); save(); },
+    async setSchoolComments(school_id, on) { const s = S.schools.find(x => x.id === school_id); if (s) s.comments_on = on; save(); },
+    async addProject({ title, description, blob, kind = 'image', link_url = null }) {
+      const m = need(); const image_path = blob ? await putMedia(blob) : null;
+      const p = { id: uuid(), student_id: m.id, school_id: m.school_id, class_id: m.class_id, title, description, image_path, kind, link_url, teacher_comment: null, created_at: now() };
       S.projects.push(p); if (m.role === 'student') addPoints(m.id, POINTS.project, 'مشروع: ' + title, 'project'); save(); return p;
     },
     async toggleLike(project_id) {
@@ -300,7 +310,9 @@ async function createSupabaseDB() {
   const urlCache = new Map();
   const upload = async (blob) => {
     const m = need();
-    const t = blob.type || ''; const ext = t.includes('jpeg') ? 'jpg' : t.includes('png') ? 'png' : t.includes('mp4') ? 'm4a' : t.includes('ogg') ? 'ogg' : t.includes('webm') ? 'webm' : 'bin';
+    const t = blob.type || '';
+    const ext = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'application/pdf': 'pdf', 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm',
+      'audio/mp4': 'm4a', 'audio/ogg': 'ogg', 'audio/webm': 'webm', 'audio/mpeg': 'mp3' }[t.split(';')[0]] || (t.includes('mp4') ? 'm4a' : t.includes('webm') ? 'webm' : 'bin');
     const path = `${m.school_id}/${m.id}/${uuid()}.${ext}`;
     ok(await sb.storage.from('media').upload(path, blob, { contentType: t || undefined, upsert: false }));
     return path;
@@ -453,12 +465,17 @@ async function createSupabaseDB() {
       const m = need();
       const ps = ok(await sel('projects').eq('school_id', school_id).order('created_at', { ascending: false }).limit(300));
       if (!ps.length) return ps;
-      const likes = ok(await sb.from('project_likes').select('*').in('project_id', ps.map(p => p.id)));
-      return ps.map(p => ({ ...p, likes: likes.filter(l => l.project_id === p.id).length, liked: likes.some(l => l.project_id === p.id && l.user_id === m.id) }));
+      const ids = ps.map(p => p.id);
+      const [likes, cms] = await Promise.all([sb.from('project_likes').select('*').in('project_id', ids).then(ok), sb.from('project_comments').select('project_id').in('project_id', ids).then(r => r.error ? [] : r.data)]);
+      return ps.map(p => ({ ...p, comments: cms.filter(c => c.project_id === p.id).length, likes: likes.filter(l => l.project_id === p.id).length, liked: likes.some(l => l.project_id === p.id && l.user_id === m.id) }));
     },
-    async addProject({ title, description, blob }) {
-      const image_path = await upload(blob);
-      const p = ok(await sb.from('projects').insert({ title, description, image_path, student_id: need().id }).select().single());
+    async listComments(project_id) { return ok(await sel('project_comments').eq('project_id', project_id).order('created_at')); },
+    async addComment(project_id, body) { return ok(await sb.from('project_comments').insert({ project_id, body: String(body).trim().slice(0, 300) }).select().single()); },
+    async deleteComment(id) { ok(await sb.from('project_comments').delete().eq('id', id)); },
+    async setSchoolComments(school_id, on) { ok(await sb.rpc('set_school_comments', { p_school: school_id, p_on: on })); },
+    async addProject({ title, description, blob, kind = 'image', link_url = null }) {
+      const image_path = blob ? await upload(blob) : null;
+      const p = ok(await sb.from('projects').insert({ title, description, image_path, kind, link_url, student_id: need().id }).select().single());
       await this.getSession(); return p;
     },
     async toggleLike(project_id) {
@@ -474,9 +491,9 @@ async function createSupabaseDB() {
     async removeSaved(en) { ok(await sb.from('saved_words').delete().eq('student_id', need().id).eq('en', en)); },
 
     // الذكاء الاصطناعي: يرسل الملف لدالة Netlify (/api/ai) ويستقبل الرد تدريجياً
-    async aiGenerate({ file = null, text = '', level = '', wants = [] }, onProgress = () => {}) {
+    async aiGenerate({ file = null, text = '', level = '', wants = [], mode = 'unit' }, onProgress = () => {}) {
       const { data: { session } } = await sb.auth.getSession(); if (!session) throw new Error('سجّلي الدخول أولاً');
-      let payload = { text, level, wants };
+      let payload = { text, level, wants, mode };
       if (file) payload.file = { type: file.type, data: (await blobToDataURL(file)).split(',')[1] };
       const res = await fetch('/api/ai', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + session.access_token }, body: JSON.stringify(payload) });
       if (!res.ok) { let m = 'تعذّر الاتصال بالذكاء الاصطناعي'; try { m = (await res.json()).error || m; } catch { /* */ } throw new Error(m); }
@@ -504,7 +521,7 @@ export function enableVisitor(profile) {
     visitor: true, getSession: async () => profile, logout: async () => { localStorage.removeItem('englo_visitor'); },
     listAttempts: none, listSaved: none, listRecordings: none, listMessages: none, listProjects: none, listPointsLog: none, listAnnouncements: none,
     listActivities: none, listProfiles: none, getCodes: async () => ({}), myEntries: none, listCompetitions: none,
-    addAttempt: async () => ({ points: 0 }), saveWord: noop, removeSaved: noop,
+    addAttempt: async () => ({ points: 0 }), saveWord: noop, removeSaved: noop, listComments: none, addComment: noop, deleteComment: noop,
     leaderboard: none,
   });
 }
