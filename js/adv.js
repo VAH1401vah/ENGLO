@@ -27,14 +27,16 @@ export async function viewAdv(v, { id, part }) {
   const l = await db.getWordList(id);
   if (!l?.extras?.advanced) return v.innerHTML = empty('🤷', 'Not found');
   const me = state.me; const ex = l.extras;
-  if (part === 'quiz') return advQuiz(v, l);
+  if (part === 'quiz') return advQuiz(v, l, 'questions');
+  if (part === 'hots') return advQuiz(v, l, 'hots');
   if (part === 'read') return advReading(v, l);
   const ai = await db.aiStatus();
   if (part?.startsWith('speak')) return advSpeak(v, l, +(part.split('-')[1] || 0), ai);
-  const nR = (ex.reading || []).length, nS = (ex.speaking || []).length, nQ = (ex.questions || []).length;
+  const nR = (ex.reading || []).length, nS = (ex.speaking || []).length, nQ = (ex.questions || []).length, nH = (ex.hots || []).length;
   v.innerHTML = `<a class="back" href="#/unit/${l.unit_no}">→</a>${header(l, me)}
     <div class="adv-grid en" dir="ltr">
-      ${nQ ? `<a class="adv-tile" href="#/adv/${id}/quiz"><span>🧠</span><b>Higher-Order Questions</b><small>${nQ} questions — infer, analyse, spot the error</small></a>` : ''}
+      ${nH ? `<a class="adv-tile" href="#/adv/${id}/hots"><span>🧠</span><b>Higher-Order Thinking</b><small>${nH} questions — find the error, infer, analogies, logic, best response, cause & effect, evaluate</small></a>` : ''}
+      ${nQ ? `<a class="adv-tile" href="#/adv/${id}/quiz"><span>🔤</span><b>Vocabulary Skills</b><small>${nQ} questions — classify, opposites, synonyms, meaning, parts of speech, odd one out, sentence order</small></a>` : ''}
       ${nR ? `<a class="adv-tile" href="#/adv/${id}/read"><span>📖</span><b>Reading Challenge</b><small>${nR} passage${nR > 1 ? 's' : ''} — read and answer</small></a>` : ''}
       ${nS ? (ai ? `<div class="adv-tile static"><span>🎤</span><b>Speaking Challenge</b><small>Talk for up to 2 minutes. AI checks your fluency, pronunciation and grammar, then reads you a model talk.</small>
         <div class="sp-list">${ex.speaking.map((c, i) => `<a class="sp-pick" href="#/adv/${id}/speak-${i}">${esc(c.emoji || '🗣️')} ${esc(c.title)}</a>`).join('')}</div></div>`
@@ -55,14 +57,15 @@ const resultBox = (score, total, pts, back, extra = '') => { const p = total ? M
     <div class="row center"><a class="btn ghost" href="${back}">↩ Back</a></div></div>`; };
 
 // 🧠 أسئلة المهارات العليا: سؤال سؤال، بالإنجليزي بالكامل
-function advQuiz(v, l) {
-  const qs = shuffle([...(l.extras.questions || [])]).slice(0, 15); let i = 0, score = 0;
+function advQuiz(v, l, key) {
+  const qs = shuffle([...(l.extras[key] || [])]); let i = 0, score = 0;
+  const mode = key === 'hots' ? 'adv-hots' : 'adv-quiz', title = `Advanced U${l.unit_no} — ${key === 'hots' ? 'Thinking' : 'Vocabulary'}`;
   const step = () => {
     if (i >= qs.length) { const pct = score / qs.length; pct >= 0.7 ? (confetti(), beep(true)) : beep(false);
-      return save(l, 'adv-quiz', `Advanced U${l.unit_no} — Questions`, score, qs.length).then(pts => { v.innerHTML = resultBox(score, qs.length, pts, `#/adv/${l.id}`); }); }
+      return save(l, mode, title, score, qs.length).then(pts => { v.innerHTML = resultBox(score, qs.length, pts, `#/adv/${l.id}`); }); }
     const q = qs[i]; const opts = shuffle([...new Set(q.options)]);
     v.innerHTML = `<div class="en adv-q" dir="ltr"><a class="back" href="#/adv/${l.id}">✕ Exit</a><div class="quiz-top"><div class="qbar"><div style="width:${i / qs.length * 100}%"></div></div><span class="qcount">${i + 1}/${qs.length}</span></div>
-      <small class="muted">Question ${i + 1} of ${qs.length} • Score ${score}</small><div class="q-prompt en">${esc(q.q)}</div>
+      <small class="muted">Question ${i + 1} of ${qs.length} • Score ${score}</small>${q.type ? `<span class="q-type">${esc(q.type)}</span>` : ''}<div class="q-prompt en">${esc(q.q)}</div>
       <div class="opts">${opts.map(o => `<button class="opt en" data-o="${esc(o)}">${esc(o)}</button>`).join('')}</div><div data-fb></div></div>`;
     $$('.opt', v).forEach(b => b.onclick = () => { const ok = b.dataset.o === q.answer; if (ok) score++; beep(ok);
       $$('.opt', v).forEach(x => { x.disabled = true; if (x.dataset.o === q.answer) x.classList.add('right'); else if (x === b) x.classList.add('wrong'); });
@@ -192,8 +195,8 @@ export function speakFeedbackHTML(d) { return d?.feedback ? `<div class="en" dir
 export { bindFeedback };
 
 // ✏️ محرر المستوى المتقدم (للمعلمة)
-const qText = qs => (qs || []).map(q => [q.q, q.answer, ...q.options.filter(o => o !== q.answer)].join(' | ')).join('\n');
-const parseQ = t => t.split('\n').map(x => x.split('|').map(s => s.trim()).filter(Boolean)).filter(p => p.length >= 3).map(p => ({ q: p[0], answer: p[1], options: p.slice(1) }));
+const qText = qs => (qs || []).map(q => [(q.type && q.type !== 'Thinking' ? `[${q.type}] ` : '') + q.q, q.answer, ...q.options.filter(o => o !== q.answer)].join(' | ')).join('\n');
+const parseQ = t => t.split('\n').map(x => x.split('|').map(s => s.trim()).filter(Boolean)).filter(p => p.length >= 3).map(p => { const m = p[0].match(/^\[(.+?)\]\s*(.*)$/); return { type: m ? m[1] : 'Thinking', q: m ? m[2] : p[0], answer: p[1], options: p.slice(1) }; });
 const spText = sp => (sp || []).map(c => [c.emoji || '🗣️', c.title, c.prompt, (c.words || []).join(', ')].join(' | ')).join('\n');
 const parseSp = t => t.split('\n').map(x => x.split('|').map(s => s.trim())).filter(p => p.length >= 3 && p[1]).map(p => ({ emoji: p[0], title: p[1], prompt: p[2], words: (p[3] || '').split(',').map(s => s.trim()).filter(Boolean) }));
 export async function viewTAdvEdit(v, { id }, preset = null) {
@@ -205,7 +208,8 @@ export async function viewTAdvEdit(v, { id }, preset = null) {
     <p class="muted">كل المحتوى بالإنجليزي فقط. الإجابة الصحيحة أول خيار بعد السؤال (التطبيق يخلط الخيارات).</p>
     <div class="form-grid"><label>المرحلة<select class="input" data-grade>${CURR.map(c => `<option ${c.grade === l.grade ? 'selected' : ''}>${esc(c.grade)}</option>`).join('')}</select></label>
       <label>الوحدة<input class="input" type="number" min="1" max="12" data-unit value="${l.unit_no || 1}"></label></div>
-    <div class="box"><b>🧠 Higher-Order Questions</b><div class="code en" dir="ltr">question | correct | wrong 1 | wrong 2 | wrong 3</div><textarea class="input en" dir="ltr" rows="8" data-q>${esc(qText(ex.questions))}</textarea></div>
+    <div class="box"><b>🧠 Higher-Order Thinking</b><div class="code en" dir="ltr">[Type] question | correct | wrong 1 | wrong 2 | wrong 3</div><textarea class="input en" dir="ltr" rows="8" data-h>${esc(qText(ex.hots))}</textarea></div>
+    <div class="box"><b>🔤 Vocabulary Skills</b><div class="code en" dir="ltr">[Type] question | correct | wrong 1 | wrong 2 | wrong 3</div><textarea class="input en" dir="ltr" rows="8" data-q>${esc(qText(ex.questions))}</textarea></div>
     <div class="box"><b>📖 Reading Challenge</b><input class="input en" dir="ltr" data-rt placeholder="Passage title" value="${esc(r0.title || '')}">
       <textarea class="input en" dir="ltr" rows="6" data-rp placeholder="Passage...">${esc(r0.passage)}</textarea><textarea class="input en" dir="ltr" rows="5" data-rq placeholder="question | correct | wrong...">${esc(qText(r0.questions))}</textarea></div>
     <div class="box"><b>🎤 Speaking Cards</b><div class="code en" dir="ltr">emoji | title | prompt | word1, word2, word3</div><textarea class="input en" dir="ltr" rows="5" data-sp>${esc(spText(ex.speaking))}</textarea></div>
@@ -213,7 +217,7 @@ export async function viewTAdvEdit(v, { id }, preset = null) {
   $('[data-save]', v).onclick = async (e) => {
     const unit_no = +$('[data-unit]', v).value || 1, grade = $('[data-grade]', v).value;
     const reading = $('[data-rp]', v).value.trim() ? [{ title: $('[data-rt]', v).value.trim(), passage: $('[data-rp]', v).value.trim(), questions: parseQ($('[data-rq]', v).value) }] : [];
-    const extras = { ...ex, advanced: true, questions: parseQ($('[data-q]', v).value), reading, speaking: parseSp($('[data-sp]', v).value), riddles: [] };
+    const extras = { ...ex, advanced: true, questions: parseQ($('[data-q]', v).value), hots: parseQ($('[data-h]', v).value), reading, speaking: parseSp($('[data-sp]', v).value), riddles: [] };
     e.target.disabled = true;
     try { const saved = await db.saveWordList({ ...(l.id ? { id: l.id } : {}), school_id: state.schoolId, title: `🚀 Advanced — Unit ${unit_no}`, unit: 'Advanced Level', class_id: null, words: l.words || [], extras, grade, unit_no, shared: false });
       toast('تم الحفظ ✅', 'ok'); go(`adv/${saved?.id || l.id}`); } catch (er) { toast(er.message, 'err'); e.target.disabled = false; }

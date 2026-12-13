@@ -446,3 +446,4 @@ a.adv-tile:hover{border-color:var(--b)}
 .fb-mis s{color:var(--r)}.fb-mis b{color:var(--g)}.fb-mis small{display:block;color:var(--mut)}
 .fb-pr{display:flex;gap:8px;align-items:center;padding:4px 0}.fb-pr .chip{background:var(--pl);color:var(--p);border:0;border-radius:99px;padding:5px 10px;font-weight:700}
 .fb-text{line-height:1.75;margin:0}
+.q-type{display:inline-block;background:var(--pl);color:var(--p);font-weight:800;font-size:.75rem;border-radius:99px;padding:3px 10px;margin-top:10px}
