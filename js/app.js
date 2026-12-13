@@ -9,6 +9,7 @@ import * as X from './social.js';
 import * as C from './curriculum.js';
 import * as K from './contests.js';
 import * as E from './exams.js';
+import * as A from './adv.js';
 
 const routes = {
   'login': viewLogin, 'signup': viewSignup, 'help': viewHelp,
@@ -19,9 +20,10 @@ const routes = {
   't/class/:id': T.viewClass, 't/lists': T.viewTLists, 't/list/:id': T.viewTListEdit, 't/activities': T.viewTActivities,
   't/recordings': T.viewTRecordings, 't/ai': T.viewTAI, 't/announcements': T.viewTAnnouncements,
   'journey': C.viewJourney, 'unit/:no': C.viewUnit, 't/curriculum': C.viewCurriculum, 't/curriculum/:g': C.viewCurriculum, 't/unit/:g/:no': C.viewTUnit, 'admin': T.viewAdmin,
+  'adv/:id': A.viewAdv, 'adv/:id/:part': A.viewAdv, 't/adv/:id': (v, p) => { const pre = state.listPreset; state.listPreset = null; return A.viewTAdvEdit(v, p, pre); },
 };
 const PUBLIC = ['login', 'signup', 'help'];
-const VISITOR_OK = /^(home|journey|unit\/|lists|list\/|play\/|games|exams|exam\/|help)/;
+const VISITOR_OK = /^(home|journey|unit\/|adv\/|lists|list\/|play\/|games|exams|exam\/|help)/;
 const STAFF_ONLY = /^(t\/|admin)/;
 
 function match(path) {
@@ -154,12 +156,13 @@ function viewHelp(v) {
   v.innerHTML = `<a class="back" href="#/${state.me ? 'home' : 'login'}">→ رجوع</a><h2 class="page-title">❓ طريقة استخدام المنصة</h2>
     <div class="help">${steps.map(([i, t, d], k) => `<div class="help-step"><span class="hn">${k + 1}</span><span class="hi">${i}</span><div><b>${t}</b><p>${d}</p></div></div>`).join('')}</div>
     <div class="box"><b>⭐ كيف أجمع النقاط؟</b><ul><li>كل إجابة صحيحة = 5 نقاط</li><li>نتيجة 70٪ أو أكثر = 20 نقطة إضافية</li><li>كل نشاط يعطي نقاطاً مرة واحدة في اليوم</li>
-      <li>تسجيل صوتي تقيّمه المعلمة = 5 نقاط لكل نجمة</li><li>نشر مشروع = 20 نقطة</li><li>مكافآت المعلمة على المشاركة</li></ul></div>`;
+      <li>الإجابة الخاطئة ما تعطي نقاط</li><li>نقاط الأسبوع تبدأ من جديد كل أحد وتنضاف لمجموع الترم</li><li>تسجيل صوتي تقيّمه المعلمة = 5 نقاط لكل نجمة</li><li>نشر مشروع = 20 نقطة</li><li>مكافآت المعلمة على المشاركة</li></ul></div>`;
 }
 
 async function afterLogin(initial = false) {
   state.me = await db.getSession(); if (!state.me) return;
   if (!db.visitor) localStorage.removeItem('englo_visitor');
+  if (!db.visitor && state.me.role === 'student') { try { state.prevSeen = await db.touchSeen(); } catch { /* */ } }
   state.schools = await db.listSchools();
   const adminPick = state.me.role === 'admin' && localStorage.getItem('ew_admin_school');
   state.schoolId = (adminPick && state.schools.some(s => s.id === adminPick)) ? adminPick : (state.me.school_id || state.schools[0]?.id || null);

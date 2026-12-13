@@ -1,9 +1,9 @@
 // صفحات المعلمة والإدارة
 import { db } from './db.js';
-import { $, $$, esc, toast, empty, fmtDate, modal, confirmBox, promptBox, hydrateMedia, downloadText } from './ui.js';
-import { state, go, className, level, studentStats, showCertificate, schoolBanner } from './core.js';
+import { $, $$, esc, toast, empty, fmtDate, modal, confirmBox, promptBox, hydrateMedia, downloadText, weekStart, dayStart } from './ui.js';
+import { state, go, className, level, studentStats, showCertificate, schoolBanner, seenText } from './core.js';
 import { MODES, availableModes, parseWords, wordsToText } from './activities.js';
-import { printWorksheet, printLoginCards } from './print.js';
+import { printWorksheet, printLoginCards, printStudentCards } from './print.js';
 import { speak } from './speech.js';
 import { CONFIG } from './config.js';
 import { sortLists } from './student.js';
@@ -45,16 +45,20 @@ export async function viewTeacherHome(v) {
 
 export async function viewClass(v, { id }) {
   const c = state.classes.find(x => x.id === id); if (!c) return v.innerHTML = empty('🤷', 'الفصل غير موجود');
-  const [studs, att, recs] = await Promise.all([db.listProfiles({ class_id: id, role: 'student' }), db.listAttempts({ class_id: id }), db.listRecordings({ class_id: id })]);
+  const [studs, att, recs, wk, dy] = await Promise.all([db.listProfiles({ class_id: id, role: 'student' }), db.listAttempts({ class_id: id }), db.listRecordings({ class_id: id }),
+    db.leaderboard({ school_id: state.schoolId, class_id: id, since: weekStart() }).catch(() => []),
+    db.leaderboard({ school_id: state.schoolId, class_id: id, since: dayStart() }).catch(() => [])]);
+  const dyOf = sid => dy.find(x => x.student_id === sid)?.points || 0;
+  const wkOf = sid => wk.find(x => x.student_id === sid)?.points || 0;
   const rows = studs.map(s => { const a = att.filter(x => x.student_id === s.id); return { s, n: a.length, avg: a.length ? Math.round(a.reduce((t, x) => t + pct(x), 0) / a.length) : null,
     last: a[0]?.created_at, recs: recs.filter(r => r.student_id === s.id).length }; }).sort((a, b) => b.s.points - a.s.points);
   v.innerHTML = `<a class="back" href="#/home">→ الفصول</a><div class="row between"><h2 class="page-title">🏫 فصل ${esc(c.name)}</h2>
-    <div class="row"><button class="btn ghost" data-cards>🖨️ بطاقات الدخول</button><button class="btn ghost" data-csv>⬇️ Excel</button><button class="btn ghost danger-t" data-delc>حذف الفصل</button></div></div>
+    <div class="row"><button class="btn ghost" data-cards>🖨️ بطاقات الدخول</button><button class="btn ghost" data-report>📊 تقرير الأسبوع لأولياء الأمور</button><button class="btn ghost" data-csv>⬇️ Excel</button><button class="btn ghost danger-t" data-delc>حذف الفصل</button></div></div>
     <details class="box" ${studs.length ? '' : 'open'}><summary>➕ إضافة طالبات</summary><p class="muted small">اكتبي اسم كل طالبة في سطر (أو الصقي القائمة من Excel). سيُنشأ لكل طالبة رقم دخول ورمز سري تلقائياً.</p>
       <textarea class="input" rows="6" data-names placeholder="سارة أحمد&#10;نورة خالد"></textarea><button class="btn" data-addst>إنشاء الحسابات</button><div class="prog muted small"></div></details>
-    <div class="table-wrap"><table class="tbl"><tr><th>#</th><th>الطالبة</th><th>رقم الدخول</th><th>النقاط</th><th>المستوى</th><th>أنشطة</th><th>متوسط</th><th>تسجيلات</th><th>آخر نشاط</th></tr>
-    ${rows.map((r, i) => `<tr class="click" data-s="${r.s.id}"><td>${i + 1}</td><td><b>${esc(r.s.full_name)}</b></td><td>${esc(r.s.login_no || '')}</td><td>${r.s.points}</td><td>${level(r.s.points).icon}</td><td>${r.n}</td>
-      <td>${r.avg == null ? '—' : `<span class="score-pill ${r.avg >= 70 ? 'g' : r.avg >= 40 ? 'y' : 'r'}">${r.avg}%</span>`}</td><td>${r.recs}</td><td>${r.last ? fmtDate(r.last) : '—'}</td></tr>`).join('')}</table></div>
+    <div class="table-wrap"><table class="tbl"><tr><th>#</th><th>الطالبة</th><th>رقم الدخول</th><th>اليوم</th><th>هذا الأسبوع</th><th>الترم</th><th>المستوى</th><th>🚀 تحدي</th><th>أنشطة</th><th>متوسط</th><th>تسجيلات</th><th>آخر دخول</th></tr>
+    ${rows.map((r, i) => `<tr class="click" data-s="${r.s.id}"><td>${i + 1}</td><td><b>${esc(r.s.full_name)}</b></td><td>${esc(r.s.login_no || '')}</td><td>${dyOf(r.s.id) || '<span class="muted">0 😢</span>'}</td><td><b>${wkOf(r.s.id)}</b></td><td>${r.s.points}</td><td>${level(r.s.points).icon}</td><td>${r.s.challenge_points || 0}</td><td>${r.n}</td>
+      <td>${r.avg == null ? '—' : `<span class="score-pill ${r.avg >= 70 ? 'g' : r.avg >= 40 ? 'y' : 'r'}">${r.avg}%</span>`}</td><td>${r.recs}</td><td class="small">${r.s.last_seen_at ? seenText(r.s.last_seen_at) : '<span class="muted">لم تدخل بعد</span>'}</td></tr>`).join('')}</table></div>
     ${studs.length ? '' : empty('👧', 'لا توجد طالبات بعد')}`;
   $('[data-addst]', v).onclick = async (e) => {
     const names = $('[data-names]', v).value.split('\n').map(x => x.trim()).filter(Boolean); if (!names.length) return;
@@ -64,7 +68,23 @@ export async function viewClass(v, { id }) {
     toast(`تم إنشاء ${created.length} حساب ✅`, 'ok'); viewClass(v, { id });
   };
   $('[data-cards]', v).onclick = async () => { if (!studs.length) return toast('لا توجد طالبات');
-    const codes = await db.getCodes(studs.map(s => s.id)); printLoginCards(studs, codes, { school: state.school?.name, classLabel: c.name }); };
+    const m = modal(`<h3>🖨️ بطاقات الدخول — ${esc(c.name)}</h3>
+      <button class="btn big" data-one>🪪 بطاقة لكل طالبة + طريقة الدخول وتثبيت التطبيق<br><small>(بطاقتين في الصفحة للقص)</small></button>
+      <button class="btn ghost big" data-many>🔲 بطاقات صغيرة (١٦ في الصفحة)</button>`);
+    const codes = await db.getCodes(studs.map(s => s.id)); const o = { school: state.school?.name, classLabel: c.name };
+    $('[data-one]', m.el).onclick = () => { m.close(); printStudentCards(studs, codes, o); };
+    $('[data-many]', m.el).onclick = () => { m.close(); printLoginCards(studs, codes, o); }; };
+  // تقرير أسبوعي يوصل لمحادثة كل طالبة (يشوفه ولي الأمر في «تواصل ولي الأمر»)
+  $('[data-report]', v).onclick = async () => {
+    if (!studs.length) return toast('لا توجد طالبات');
+    if (!await confirmBox(`إرسال تقرير هذا الأسبوع لأولياء أمور ${studs.length} طالبة في فصل ${c.name}؟`, 'إرسال')) return;
+    let n = 0; toast('جارٍ الإرسال…');
+    for (const s of studs) { try { const r = await db.pointsSummary(s.id); if (!r) continue;
+      const act = r.days.filter(x => x > 0).length;
+      const body = `📊 تقرير الأسبوع لولي أمر الطالبة ${s.full_name}:\n⭐ نقاط هذا الأسبوع: ${r.week} (الأسبوع الماضي: ${r.prev_week})\n📅 أيام النشاط: ${act} من 7\n🏅 ترتيبها في الفصل: ${r.rank_class_week} من ${r.class_count}\n🏆 مجموع الترم: ${r.term} نقطة${r.challenge ? `\n🚀 نقاط التحدي: ${r.challenge}` : ''}\n${r.week >= 100 ? 'ما شاء الله، أداء رائع هذا الأسبوع 🌟' : r.week > 0 ? 'نتمنى منها مزيداً من التدريب اليومي 💪' : 'لم تجمع نقاطاً هذا الأسبوع — نرجو تشجيعها على الدخول يومياً 🙏'}`;
+      await db.sendMessage({ to_id: s.id, class_id: null, body }); n++; } catch (e) { console.warn(e); } }
+    toast(`تم إرسال ${n} تقرير ✅`, 'ok');
+  };
   $('[data-csv]', v).onclick = async () => { const codes = await db.getCodes(studs.map(s => s.id));
     downloadText(`فصل-${c.name}.csv`, ['الاسم,رقم الدخول,الرمز السري,النقاط,عدد الأنشطة,المتوسط', ...rows.map(r => [r.s.full_name, r.s.login_no, codes[r.s.id] || '', r.s.points, r.n, r.avg ?? ''].join(','))].join('\n')); };
   $('[data-delc]', v).onclick = async () => { if (!await confirmBox(`حذف فصل ${c.name}؟ (حسابات الطالبات تبقى بدون فصل)`, 'حذف')) return;
@@ -78,8 +98,15 @@ async function studentModal(s, refresh) {
     <div class="stats small">${[['⭐', s.points, 'نقطة'], ['🎯', st.attempts, 'نشاط'], ['📊', st.avg + '%', 'متوسط'], ['🏅', st.badges.length, 'وسام']].map(([i, n, t]) => `<div class="stat"><span>${i}</span><b>${n}</b><small>${t}</small></div>`).join('')}</div>
     <div class="row wrap"><button class="btn" data-bonus>🎁 نقاط مكافأة</button><button class="btn ghost" data-cert>🎓 شهادة</button><a class="btn ghost" href="#/progress/${s.id}">📈 التفاصيل</a><a class="btn ghost" href="#/messages/${s.id}">💬 رسالة</a></div>
     <div class="row wrap"><label class="muted small">نقل لفصل:</label><select class="input sm" data-move>${state.classes.map(c => `<option value="${c.id}" ${c.id === s.class_id ? 'selected' : ''}>${esc(className(c.id))}</option>`).join('')}</select>
-      <button class="btn ghost" data-rename>✏️ الاسم</button><button class="btn ghost danger-t" data-del>🗑️ حذف</button></div>
+      <button class="btn ghost" data-rename>✏️ الاسم</button><button class="btn ghost" data-card>🪪 بطاقتها</button><button class="btn ghost" data-speak>🎤 تحدثها</button><button class="btn ghost danger-t" data-del>🗑️ حذف</button></div>
     <label class="check box"><input type="checkbox" data-cc ${s.can_comment === false ? '' : 'checked'}> 💬 تقدر تعلّق على مشاريع زميلاتها</label>`, { wide: true });
+  $('[data-speak]', m.el).onclick = async () => {
+    const { speakFeedbackHTML, bindFeedback } = await import('./adv.js');
+    const sp = (await db.listAttempts({ student_id: s.id })).filter(a => a.mode === 'adv-speak' && a.details?.feedback).sort((a, b) => (b.created_at > a.created_at ? 1 : -1)).slice(0, 15);
+    const m2 = modal(`<h3>🎤 تحدي التحدث — ${esc(s.full_name)}</h3>${sp.length ? sp.map(a => `<details class="box"><summary><b class="en">${esc(a.title)}</b> • ${a.score}/10 • <span class="muted small">${fmtDate(a.created_at)}</span></summary>${speakFeedbackHTML(a.details)}</details>`).join('') : empty('🎤', 'ما سجّلت تحدث للحين')}`, { wide: true });
+    $$('details', m2.el).forEach((d, i) => bindFeedback(d, sp[i].details.feedback));
+  };
+  $('[data-card]', m.el).onclick = () => { m.close(); printStudentCards([s], codes, { school: state.school?.name, classLabel: className(s.class_id) }); };
   $('[data-cc]', m.el).onchange = async (e) => { try { await db.updateProfile(s.id, { can_comment: e.target.checked }); s.can_comment = e.target.checked; toast(e.target.checked ? 'تم السماح بالتعليق' : 'تم قفل التعليق لهذه الطالبة', 'ok'); } catch (er) { toast(er.message, 'err'); e.target.checked = !e.target.checked; } };
   $$('a', m.el).forEach(a => a.addEventListener('click', () => m.close()));
   $('[data-bonus]', m.el).onclick = async () => { const n = await promptBox('عدد النقاط', { type: 'number', value: '10' }); if (!n || isNaN(+n)) return;
@@ -129,6 +156,7 @@ export async function viewTListEdit(v, { id }, draft = null) {
   state.listPreset = null;
   if (!l) return v.innerHTML = empty('🤷', 'غير موجودة');
   if (!draft && l.extras?.exam) return viewTExamEdit(v, { id }, l);
+  if (!draft && l.extras?.advanced) return go(`t/adv/${l.id}`);
   const CURR = CONFIG.CURRICULUM || []; const unitsOf = g => (CURR.find(c => c.grade === g)?.units || 8);
   const isNew = !l.id; const ex = l.extras || {};
   v.innerHTML = `<a class="back" href="#/t/lists">→ القوائم</a><h2 class="page-title">${draft ? '🤖 راجعي ما أنشأه الذكاء الاصطناعي' : isNew ? '＋ قائمة جديدة' : '✏️ تعديل القائمة'}</h2>

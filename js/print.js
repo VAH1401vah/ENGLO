@@ -74,6 +74,29 @@ export async function printLoginCards(students, codes, { school = '', classLabel
   setTimeout(() => window.print(), 700);
 }
 
+// بطاقة مستقلة لكل طالبة (بطاقتين في صفحة A4 للقص) + تعليمات الدخول وتثبيت التطبيق
+export function studentCardsHTML(students, codes, { school = '', classLabel = '', site = location.host, base = location.origin + location.pathname, logoSvg = '' } = {}) {
+  return `<div class="scards">${students.map((s, i) => `<div class="scard">
+    <div class="sc-head"><div class="sc-brand">${logoSvg}<b class="en">${esc(CONFIG.APP_NAME)}</b><small class="en">${esc(CONFIG.SLOGAN || '')}</small></div><div class="sc-school">${esc(school)}</div></div>
+    <div class="sc-body"><div class="sc-qr" data-url="${esc(base + '?login=' + s.login_no)}"></div>
+      <div class="sc-info"><div class="sc-name">${esc(s.full_name)}</div><div class="sc-cls">الفصل ${esc(classLabel)}</div>
+        <div class="sc-box"><span>رقم الدخول</span><b class="en">${esc(s.login_no)}</b></div><div class="sc-box"><span>الرمز السري</span><b class="en">${esc(codes[s.id] || '—')}</b></div></div></div>
+    <ol class="sc-steps">
+      <li><b>ادخلي:</b> امسحي الرمز بكاميرا الجوال، أو افتحي الرابط <b class="en">${esc(site)}</b></li>
+      <li><b>سجّلي:</b> اكتبي رقم الدخول والرمز السري ثم اضغطي «دخول» 🚀</li>
+      <li><b>ثبّتي التطبيق على شاشتك:</b><br>📱 آيفون/آيباد: من <b>Safari</b> ← زر المشاركة ⬆️ ← «إضافة إلى الشاشة الرئيسية» (Add to Home Screen)<br>🤖 أندرويد: من <b>Chrome</b> ← ⋮ ← «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية»</li>
+    </ol>
+    <div class="sc-foot">🔒 بطاقتك خاصة فيك — لا تعطين رمزك السري لأحد</div>
+  </div>${i % 2 === 1 && i < students.length - 1 ? '<div class="page-break"></div>' : '<div class="sc-cut"></div>'}`).join('')}</div>`;
+}
+export async function printStudentCards(students, codes, opts = {}) {
+  await loadScript('https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js');
+  const logoSvg = document.querySelector('.brand svg')?.outerHTML || '';
+  const pa = $('#print-area'); pa.className = ''; pa.innerHTML = studentCardsHTML(students, codes, { ...opts, logoSvg });
+  pa.querySelectorAll('.sc-qr').forEach(el => new window.QRCode(el, { text: el.dataset.url, width: 150, height: 150, correctLevel: window.QRCode.CorrectLevel.M }));
+  setTimeout(() => window.print(), 700);
+}
+
 // طباعة نموذج اختبار كورقة عمل ورقية + مفتاح الإجابة في صفحة منفصلة
 export function printExam(list, { school = '', answers = false } = {}) {
   const ex = list.extras || {}; let n = 0; const key = [];

@@ -1,6 +1,12 @@
 // طبقة البيانات: نفس الدوال تعمل مع Supabase (أونلاين) أو التخزين المحلي (تجريبي)
 import { CONFIG } from './config.js';
 
+// ===== التاريخ بتوقيت الرياض (UTC+3 بدون توقيت صيفي) — الأسبوع يبدأ الأحد =====
+export const ksaDay = (d = new Date()) => new Date(new Date(d).getTime() + 3 * 3600e3).toISOString().slice(0, 10);
+export const ksaWeekStart = (d = new Date()) => { const x = new Date(ksaDay(d) + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() - x.getUTCDay()); return x.toISOString().slice(0, 10); };
+export const ksaTs = day => new Date(new Date(day + 'T00:00:00Z').getTime() - 3 * 3600e3).toISOString();
+const addDays = (day, n) => { const x = new Date(day + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+
 export const uuid = () => (crypto.randomUUID ? crypto.randomUUID()
   : 'id-' + Math.random().toString(36).slice(2) + Date.now().toString(36));
 const now = () => new Date().toISOString();
@@ -162,17 +168,40 @@ function createLocalDB() {
     async addAttempt(a) {
       const m = need(); const since = dayStart();
       const already = S.attempts.some(x => x.student_id === m.id && x.mode === a.mode && (x.list_id || null) === (a.list_id || null)
-        && (x.activity_id || null) === (a.activity_id || null) && x.created_at >= since);
+        && (x.activity_id || null) === (a.activity_id || null) && (x.title || null) === (a.title || null) && x.created_at >= ksaTs(ksaDay()));
       const total = Math.min(a.total, 50); const score = Math.min(a.score, total);
-      const points = already ? 0 : calcAttemptPoints(score, total);
+      const points = already || !score ? 0 : calcAttemptPoints(score, total);
       const row = { id: uuid(), ...a, score, total, student_id: m.id, school_id: m.school_id, class_id: m.class_id, points, created_at: now() };
-      S.attempts.push(row); addPoints(m.id, points, a.title || a.mode, 'attempt'); save(); return row;
+      S.attempts.push(row);
+      if (String(a.mode).startsWith('adv')) { if (points) { (S.challenge_log ||= []).push({ id: uuid(), student_id: m.id, school_id: m.school_id, points, reason: a.title || a.mode, created_at: now() }); m.challenge_points = (m.challenge_points || 0) + points; } }
+      else addPoints(m.id, points, a.title || a.mode, 'attempt');
+      save(); return row;
     },
     async listAttempts({ student_id, class_id, activity_id, school_id } = {}) {
       return S.attempts.filter(x => (!student_id || x.student_id === student_id) && (!class_id || x.class_id === class_id)
         && (!activity_id || x.activity_id === activity_id) && (!school_id || x.school_id === school_id)).sort(byDate);
     },
     async listPointsLog({ student_id }) { return S.points_log.filter(l => l.student_id === student_id).sort(byDate); },
+    async touchSeen() { const m = need(); const last = m.last_seen_at; const ret = (!last || Date.now() - new Date(last) > 1800e3) ? last : m.prev_seen_at;
+      if (!last || Date.now() - new Date(last) > 1800e3) m.prev_seen_at = last; m.last_seen_at = now(); save(); return ret || null; },
+    async pointsSummary(student_id) {
+      const me = S.profiles.find(p => p.id === (student_id || need().id)); const d0 = ksaDay(), w0 = ksaWeekStart();
+      const sum = (id, from, to) => S.points_log.filter(l => l.student_id === id && l.created_at >= ksaTs(from) && (!to || l.created_at < ksaTs(to))).reduce((a, l) => a + l.points, 0);
+      const st = S.profiles.filter(p => p.role === 'student' && p.school_id === me.school_id).map(p => ({ id: p.id, class_id: p.class_id, term: p.points, week: sum(p.id, w0) }));
+      const mine = st.find(x => x.id === me.id) || { week: 0, term: me.points };
+      return { today: sum(me.id, d0), week: mine.week, term: me.points, challenge: me.challenge_points || 0, prev_week: sum(me.id, addDays(w0, -7), w0),
+        days: [0, 1, 2, 3, 4, 5, 6].map(i => sum(me.id, addDays(w0, i), addDays(w0, i + 1))), week_start: w0,
+        rank_class_week: 1 + st.filter(x => x.class_id === me.class_id && x.week > mine.week).length, rank_school_week: 1 + st.filter(x => x.week > mine.week).length,
+        rank_class_term: 1 + st.filter(x => x.class_id === me.class_id && x.term > me.points).length, rank_school_term: 1 + st.filter(x => x.term > me.points).length,
+        class_count: st.filter(x => x.class_id === me.class_id).length, school_count: st.length, last_seen: me.last_seen_at, prev_seen: me.prev_seen_at };
+    },
+    async weeklyStars({ school_id, week }) { const w = week || addDays(ksaWeekStart(), -7); const best = {};
+      S.profiles.filter(p => p.role === 'student' && p.school_id === school_id && p.class_id).forEach(p => {
+        const pts = S.points_log.filter(l => l.student_id === p.id && l.created_at >= ksaTs(w) && l.created_at < ksaTs(addDays(w, 7))).reduce((a, l) => a + l.points, 0);
+        if (pts > 0 && (!best[p.class_id] || pts > best[p.class_id].points)) best[p.class_id] = { class_id: p.class_id, student_id: p.id, full_name: p.full_name, points: pts }; });
+      return Object.values(best).sort((a, b) => b.points - a.points); },
+    async challengeLeaderboard({ school_id, class_id }) { return S.profiles.filter(p => p.role === 'student' && p.school_id === school_id && (p.challenge_points || 0) > 0 && (!class_id || p.class_id === class_id))
+      .map(p => ({ student_id: p.id, full_name: p.full_name, class_id: p.class_id, points: p.challenge_points })).sort((a, b) => b.points - a.points); },
     async awardPoints({ student_id, points, reason }) { addPoints(student_id, +points, reason, 'bonus'); save(); },
     async leaderboard({ school_id, class_id, since }) {
       return S.profiles.filter(p => p.role === 'student' && p.school_id === school_id && (!class_id || p.class_id === class_id))
@@ -239,6 +268,8 @@ function createLocalDB() {
     async saveWord({ en, ar }) { const m = need(); if (!S.saved.some(s => s.student_id === m.id && s.en === en)) S.saved.push({ student_id: m.id, en, ar, created_at: now() }); save(); },
     async removeSaved(en) { const m = need(); S.saved = S.saved.filter(s => !(s.student_id === m.id && s.en === en)); save(); },
     async aiGenerate() { throw new Error('الذكاء الاصطناعي يعمل بعد ربط قاعدة البيانات (Supabase)'); },
+    async aiStatus() { return false; },
+    async aiSpeak() { throw new Error('AI works after connecting the database.'); },
     // ===== التفاعل بين المدارس (تجريبي) =====
     async schoolsCup({ since } = {}) {
       return S.schools.map(sc => { const st = S.profiles.filter(p => p.role === 'student' && p.school_id === sc.id);
@@ -411,6 +442,10 @@ async function createSupabaseDB() {
       return ok(await q);
     },
     async listPointsLog({ student_id }) { return ok(await sel('points_log').eq('student_id', student_id).order('created_at', { ascending: false }).limit(300)); },
+    async touchSeen() { const r = await sb.rpc('touch_seen'); return r.error ? null : r.data; },
+    async pointsSummary(student_id) { return ok(await sb.rpc('points_summary', { p_student: student_id || null })); },
+    async weeklyStars({ school_id, week }) { const r = await sb.rpc('weekly_stars', { p_school: school_id, p_week: week || null }); return r.error ? [] : r.data; },
+    async challengeLeaderboard({ school_id, class_id }) { return ok(await sb.rpc('challenge_leaderboard', { p_school: school_id, p_class: class_id || null })); },
     async awardPoints({ student_id, points, reason }) { ok(await sb.from('points_log').insert({ student_id, points: +points, reason, source: 'bonus' })); },
     async leaderboard({ school_id, class_id, since }) {
       return ok(await sb.rpc('leaderboard', { p_school: school_id, p_class: class_id || null, p_since: since || null }));
@@ -490,6 +525,20 @@ async function createSupabaseDB() {
     async saveWord({ en, ar }) { ok(await sb.from('saved_words').upsert({ en, ar, student_id: need().id })); },
     async removeSaved(en) { ok(await sb.from('saved_words').delete().eq('student_id', need().id).eq('en', en)); },
 
+    // هل الذكاء مفعّل في Netlify؟
+    async aiStatus() {
+      if (this._ai != null) return this._ai;
+      try { const r = await fetch('/api/ai', { cache: 'no-store' }); this._ai = r.ok && !!(await r.json()).enabled; } catch { this._ai = false; }
+      return this._ai;
+    },
+    // تقييم التحدث بالذكاء الاصطناعي
+    async aiSpeak(speak) {
+      const { data: { session } } = await sb.auth.getSession(); if (!session) throw new Error('Please log in again.');
+      const res = await fetch('/api/ai', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + session.access_token }, body: JSON.stringify({ mode: 'speak', speak }) });
+      let j = {}; try { j = await res.json(); } catch { /* */ }
+      if (!res.ok || j.error) throw new Error(j.error || 'AI is not available right now.');
+      return j;
+    },
     // الذكاء الاصطناعي: يرسل الملف لدالة Netlify (/api/ai) ويستقبل الرد تدريجياً
     async aiGenerate({ file = null, text = '', level = '', wants = [], mode = 'unit' }, onProgress = () => {}) {
       const { data: { session } } = await sb.auth.getSession(); if (!session) throw new Error('سجّلي الدخول أولاً');
@@ -521,7 +570,7 @@ export function enableVisitor(profile) {
     visitor: true, getSession: async () => profile, logout: async () => { localStorage.removeItem('englo_visitor'); },
     listAttempts: none, listSaved: none, listRecordings: none, listMessages: none, listProjects: none, listPointsLog: none, listAnnouncements: none,
     listActivities: none, listProfiles: none, getCodes: async () => ({}), myEntries: none, listCompetitions: none,
-    addAttempt: async () => ({ points: 0 }), saveWord: noop, removeSaved: noop, listComments: none, addComment: noop, deleteComment: noop,
+    addAttempt: async () => ({ points: 0 }), saveWord: noop, removeSaved: noop, listComments: none, addComment: noop, deleteComment: noop, touchSeen: async () => null, pointsSummary: async () => null, aiStatus: async () => false,
     leaderboard: none,
   });
 }

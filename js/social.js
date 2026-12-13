@@ -1,15 +1,15 @@
 // لوحة الشرف + الرسائل + معرض المشاريع (مشتركة بين الطالبات والمعلمات)
 import { db } from './db.js';
 import { $, $$, esc, toast, empty, fmtDate, modal, confirmBox, hydrateMedia, compressImage, weekStart } from './ui.js';
-import { state, isStaff, className, onLeave, recordModal } from './core.js';
+import { state, isStaff, className, onLeave, recordModal, CH_LEVELS, chLevel } from './core.js';
 
 export async function viewRank(v, { tab: tab0 } = {}) {
   const staff = isStaff(state.me);
   let scope = staff ? (state.classes[0]?.id || '') : state.me.class_id, period = 'week', tab = tab0 || 'school', useSchool = false;
   v.innerHTML = `<h2 class="page-title">🏆 لوحة الشرف</h2>
-    <div class="tabs4" data-tabs>${[['school', '🏫', 'مدرستي'], ['cup', '🏆', 'كأس المدارس'], ['stars', '🌍', 'نجمات Englo'], ['hall', '🎖️', 'قاعة التكريم']]
+    <div class="tabs4" data-tabs>${[['school', '🏫', 'مدرستي'], ['challenge', '🚀', 'سلّم التحدي'], ['cup', '🏆', 'كأس المدارس'], ['stars', '🌍', 'نجمات Englo'], ['hall', '🎖️', 'قاعة التكريم']]
       .map(([k, i, t]) => `<button data-t="${k}" class="${k === tab ? 'on' : ''}"><span>${i}</span>${t}</button>`).join('')}</div>
-    <div class="seg" data-period><button data-v="week" class="on">هذا الأسبوع</button><button data-v="all">كل الوقت</button></div>
+    <div class="seg" data-period><button data-v="week" class="on">هذا الأسبوع</button><button data-v="all">مجموع الترم</button></div>
     <div class="rank-school"><div class="seg" data-scope><button data-v="class" class="on">${staff ? 'الفصل' : 'فصلي'}</button><button data-v="school">المدرسة</button></div>
     ${staff ? `<select class="input" data-cls>${state.classes.map(c => `<option value="${c.id}">${esc(className(c.id))}</option>`).join('')}</select>` : ''}</div>
     <div class="board"></div>`;
@@ -22,11 +22,21 @@ export async function viewRank(v, { tab: tab0 } = {}) {
       <div class="podium">${order.map((r, i) => r ? `<div class="pod p${[2, 1, 3][i]} ${r.student_id === state.me.id ? 'me' : ''}"><div class="medal">${['🥈', '🥇', '🥉'][i]}</div><b>${esc(r.full_name)}</b><span>${r.points}</span><div class="stand"></div></div>` : '<div class="pod empty"></div>').join('')}</div>
       <ol class="rank-list" start="4">${rows.slice(3).map(r => `<li class="${r.student_id === state.me.id ? 'me' : ''}"><span>${esc(r.full_name)} ${useSchool ? `<small class="muted">${esc(className(r.class_id))}</small>` : ''}</span><b>${r.points}</b></li>`).join('')}</ol>`;
   };
+  // سلّم التحدي: نقاط المستوى المتقدم (منفصلة عن النقاط العادية) ومستوياتها
+  const drawChallenge = async () => {
+    const b = $('.board', v);
+    const rows = await db.challengeLeaderboard({ school_id: state.schoolId, class_id: useSchool ? null : scope });
+    b.innerHTML = `<div class="box ch-intro">🚀 <b>Challenge Ladder</b> — نقاط «المستوى المتقدم» (أسئلة المهارات العليا، تحدي القراءة، تحدي التحدث). منفصلة عن نقاطك العادية.
+      <div class="ch-levels">${CH_LEVELS.map(l => `<span>${l.icon} <span class="en">${l.name}</span> <small>${l.min}+</small></span>`).join('')}</div></div>
+      ${rows.length ? `<ol class="rank-list ch-list">${rows.map((r, i) => { const L = chLevel(r.points); return `<li class="${r.student_id === state.me.id ? 'me' : ''}"><span>${['🥇', '🥈', '🥉'][i] || ''} ${esc(r.full_name)} ${useSchool ? `<small class="muted">${esc(className(r.class_id))}</small>` : ''} <small class="ch-lv">${L.icon} <span class="en">${L.name}</span></small></span><b>${r.points}</b></li>`; }).join('')}</ol>`
+      : empty('🚀', 'لا أحد في سلّم التحدي بعد — ادخلي «المستوى المتقدم» في أي وحدة وكوني الأولى!')}`;
+  };
   const C = await import('./contests.js');
   const draw = () => {
-    $('.rank-school', v).classList.toggle('hidden', tab !== 'school'); $('[data-period]', v).classList.toggle('hidden', tab === 'hall');
+    $('.rank-school', v).classList.toggle('hidden', tab !== 'school' && tab !== 'challenge'); $('[data-period]', v).classList.toggle('hidden', tab === 'hall' || tab === 'challenge');
     const b = $('.board', v); b.innerHTML = '<div class="loading"><div class="spin"></div></div>';
     if (tab === 'school') return drawSchool();
+    if (tab === 'challenge') return drawChallenge();
     if (tab === 'cup') return C.drawCup(b, period);
     if (tab === 'stars') return C.drawStars(b, period);
     return C.drawHall(b);
@@ -79,6 +89,9 @@ export async function viewMessages(v, { with: withId } = {}) {
     $('[data-send]', t).onclick = send; inp.onkeydown = e => { if (e.key === 'Enter') send(); };
     $('[data-mic]', t).onclick = () => recordModal({ title: 'رسالة صوتية', onSend: async blob => { msgs.push(await db.sendMessage({ ...target, blob, as_parent: !staff && parentMode })); drawThread(); } });
   };
+  // تقرير الأسبوع لولي الأمر (أعلى صفحة تواصل ولي الأمر)
+  if (parentMode && !staff) { try { const sum = await db.pointsSummary(); if (sum) { const { pointsCard } = await import('./student.js');
+    v.querySelector('.page-title').insertAdjacentHTML('afterend', `<details class="box parent-report" open><summary><b>📊 تقرير ابنتك هذا الأسبوع</b></summary>${pointsCard(sum, null, { parent: true })}</details>`); } } catch { /* */ } }
   $('[data-q]', v).oninput = drawContacts;
   const load = async () => { const n = await db.listMessages(); const changed = n.length !== msgs.length; msgs = n; if (changed) { drawContacts(); if (current && !$('.t-input input', v)?.value) drawThread(); } };
   await load(); if (current) v.querySelector('.chat-layout').classList.add('open'); drawThread();

@@ -1,7 +1,7 @@
 // صفحات الطالبة
 import { db } from './db.js';
 import { $, $$, esc, toast, empty, fmtDate, modal } from './ui.js';
-import { state, go, level, BADGES, studentStats, showCertificate, recordModal, className, isStaff, isVisitor, schoolBanner } from './core.js';
+import { state, go, level, chLevel, BADGES, studentStats, showCertificate, recordModal, className, isStaff, isVisitor, schoolBanner, seenText } from './core.js';
 import { MODES, availableModes, generate, generateMixed, runQuiz } from './activities.js';
 import { unitData, curFor, unitKey, journeyCard, CUR, challengeLocked, myGrade } from './curriculum.js';
 import { CONFIG } from './config.js';
@@ -23,6 +23,7 @@ export async function viewStudentHome(v) {
     db.listWordLists({ school_id: me.school_id, class_id: me.class_id }),
     db.listActivities({ school_id: me.school_id, class_id: me.class_id }), db.listAttempts({ student_id: me.id }),
   ]);
+  const [sum, stars] = await Promise.all([db.pointsSummary().catch(() => null), db.weeklyStars({ school_id: me.school_id }).catch(() => [])]);
   const lv = level(me.points);
   const doneActs = new Set(att.filter(a => a.activity_id).map(a => a.activity_id));
   const todo = acts.filter(a => !doneActs.has(a.id));
@@ -35,6 +36,8 @@ export async function viewStudentHome(v) {
       <div class="lv-bar"><div style="width:${lv.pct}%"></div></div>
       <div class="muted-l small">${lv.next ? `باقي ${lv.next.min - me.points} نقطة للمستوى «${lv.next.name}» ${lv.next.icon}` : 'وصلتِ لأعلى مستوى 👑'}</div>
     </section>
+    ${sum ? pointsCard(sum, state.prevSeen) : ''}
+    ${starsCard(stars, me.id)}
     ${await contestCard()}
     ${await journeyCard()}
     <div class="tiles-grid">
@@ -46,7 +49,7 @@ export async function viewStudentHome(v) {
     <h3 class="sec-title">📝 مهامي ${todo.length ? `<span class="pill">${todo.length}</span>` : ''}</h3>
     ${acts.length ? acts.map(a => actCard(a, doneActs.has(a.id), att)).join('') : empty('🎈', 'لا توجد مهام حالياً — تدرّبي بالألعاب!')}
     <h3 class="sec-title">📚 أحدث القوائم</h3>
-    <div class="cards-grid">${lists.filter(l => !l.extras?.exam).slice(0, 4).map(l => listCard(l)).join('') || empty('📭', 'لم تُضف قوائم بعد')}</div>`;
+    <div class="cards-grid">${lists.filter(l => !l.extras?.exam && !l.extras?.advanced).slice(0, 4).map(l => listCard(l)).join('') || empty('📭', 'لم تُضف قوائم بعد')}</div>`;
 }
 
 function actCard(a, done, att) {
@@ -69,7 +72,7 @@ export async function viewLists(v) {
   const me = state.me; const staff = isStaff(me);
   const grade = staff ? undefined : myGrade();
   const [all, units] = await Promise.all([db.listWordLists({ school_id: state.schoolId, grade, class_id: staff || isVisitor() ? undefined : me.class_id }), db.listUnits({ school_id: state.schoolId })]);
-  const lists = sortLists(all.filter(l => !l.extras?.exam));
+  const lists = sortLists(all.filter(l => !l.extras?.exam && !l.extras?.advanced));
   const groups = []; lists.forEach(l => { const k = l.grade ? `${l.grade}|${l.unit_no}` : 'other'; let g = groups.find(x => x.k === k); if (!g) groups.push(g = { k, l0: l, items: [] }); g.items.push(l); });
   const head = g => { if (g.k === 'other') return '📦 قوائم أخرى'; const u = units.find(x => x.grade === g.l0.grade && x.no === g.l0.unit_no) || {};
     return `${esc(u.icon || '📘')} <span class="en">Unit ${g.l0.unit_no}</span>${u.title ? ` — <bdi>${esc(u.title)}</bdi>` : ''} ${staff ? `<small class="muted">${esc(g.l0.grade)}</small>` : ''}`; };
@@ -81,6 +84,7 @@ export async function viewLists(v) {
 export async function viewList(v, { id }) {
   const [list, saved] = await Promise.all([db.getWordList(id), isStaff(state.me) ? [] : db.listSaved()]);
   if (!list) return v.innerHTML = empty('🤷', 'القائمة غير موجودة');
+  if (list.extras?.advanced) return go(`adv/${list.id}`);
   const savedSet = new Set(saved.map(s => s.en)); const modes = availableModes(list.words, list.extras);
   v.innerHTML = `<a class="back" href="#/lists">→ القوائم</a><h2 class="page-title">${esc(list.title)}</h2><p class="muted">${esc(list.unit || '')} • ${list.words.length} كلمة</p>
     <h3 class="sec-title">🎮 تدرّبي على هذه القائمة</h3>
@@ -204,7 +208,7 @@ export async function viewProgress(v, { id } = {}) {
   const p = id ? (await db.listProfiles({ school_id: state.schoolId })).find(x => x.id === id) : (state.me = await db.getSession());
   if (!p) return v.innerHTML = empty('🤷', 'غير موجودة');
   const [s, log] = await Promise.all([studentStats(p), db.listPointsLog({ student_id: p.id })]);
-  const byMode = {}; s.att.forEach(a => (a.details || []).forEach(d => { const m = (byMode[d.mode] ||= { got: 0, max: 0 }); m.got += d.got; m.max += d.max; }));
+  const byMode = {}; s.att.forEach(a => (Array.isArray(a.details) ? a.details : []).forEach(d => { const m = (byMode[d.mode] ||= { got: 0, max: 0 }); m.got += d.got; m.max += d.max; }));
   v.innerHTML = `${id ? '<a class="back" href="javascript:history.back()">→ رجوع</a>' : ''}<h2 class="page-title">📈 ${id ? 'تقدّم ' + esc(p.full_name) : 'تقدّمي'}</h2>
     <div class="stats">${[['⭐', p.points, 'نقطة'], ['🎯', s.attempts, 'نشاط'], ['📊', s.avg + '%', 'متوسط الدقة'], ['🎙️', s.recordings, 'تسجيل'], ['🎨', s.projects, 'مشروع'], ['🔥', s.days, 'يوم تدرّب']]
       .map(([i, n, t]) => `<div class="stat"><span>${i}</span><b>${n}</b><small>${t}</small></div>`).join('')}</div>
@@ -219,4 +223,28 @@ export async function viewProgress(v, { id } = {}) {
     ${s.recs.length ? `<h3 class="sec-title">التسجيلات الصوتية</h3><div class="recs">${s.recs.slice(0, 20).map(r => `<div class="rec"><b class="en">${esc(r.word)}</b><audio controls preload="none" data-path="${esc(r.audio_path)}"></audio>
       <span>${r.stars ? '⭐'.repeat(r.stars) : '<small class="muted">بانتظار التقييم</small>'}</span>${r.feedback ? `<small>💬 ${esc(r.feedback)}</small>` : ''}</div>`).join('')}</div>` : ''}`;
   (await import('./ui.js')).hydrateMedia(v);
+}
+
+// ===== بطاقة نقاطي: اليوم / الأسبوع / الترم + أيام الأسبوع + الترتيب =====
+const DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+export function pointsCard(s, prevSeen, { parent = false } = {}) {
+  const todayIdx = new Date(Date.now() + 3 * 3600e3).getUTCDay(); const max = Math.max(10, ...s.days);
+  const active = s.days.filter(x => x > 0).length;
+  return `<section class="pts-card">
+    ${!parent && !s.today ? `<div class="no-pts">😢 لم تحصلي على نقاط هذا اليوم! <small>العبي نشاطاً واحداً وابدئي يومك 💪</small></div>` : ''}
+    <div class="pts-row"><div><b>${s.today}</b><span>اليوم</span></div><div class="main"><b>${s.week}</b><span>هذا الأسبوع</span></div><div><b>${s.term}</b><span>مجموع الترم</span></div></div>
+    <div class="week-bars">${s.days.map((x, i) => `<div class="wb ${i === todayIdx ? 'today' : ''} ${i > todayIdx ? 'future' : ''}"><small class="en">${x || ''}</small><i style="height:${Math.round(x / max * 100)}%"></i><span>${DAYS[i].replace('ال', '').slice(0, 3)}</span></div>`).join('')}</div>
+    <div class="rank-row"><span>🏅 ترتيب${parent ? 'ها' : 'ك'} هذا الأسبوع: <b>#${s.rank_class_week}</b> في الفصل من ${s.class_count} • <b>#${s.rank_school_week}</b> في المدرسة من ${s.school_count}</span>
+      <span>🏆 في الترم: <b>#${s.rank_class_term}</b> في الفصل • <b>#${s.rank_school_term}</b> في المدرسة</span>
+      <span>📅 أيام النشاط هذا الأسبوع: <b>${active}</b> من 7 • الأسبوع الماضي: <b>${s.prev_week}</b> نقطة</span>
+      ${s.challenge ? `<span>🚀 نقاط التحدي: <b>${s.challenge}</b> — ${chLevel(s.challenge).icon} ${chLevel(s.challenge).name}</span>` : ''}
+      <span class="muted">🕒 ${parent ? 'آخر دخول لها' : 'آخر دخول لك'}: ${seenText(parent ? s.last_seen : (prevSeen || s.prev_seen))}</span></div>
+    <div class="muted small">نقاط الأسبوع تبدأ من جديد كل أحد، وتنضاف لمجموع الترم تلقائياً ✨</div>
+  </section>`;
+}
+export function starsCard(stars, meId) {
+  if (!stars?.length) return '';
+  const mine = stars.some(s => s.student_id === meId);
+  return `<section class="stars-card">${mine ? '<div class="me-star">⭐ أنتِ نجمة الأسبوع الماضي في فصلك! مبروك 🎉</div>' : ''}
+    <b>⭐ نجمات الأسبوع الماضي</b><div class="stars-list">${stars.map(s => `<span><b>${esc(s.full_name)}</b> <small>${esc(className(s.class_id))} • ${s.points} نقطة</small></span>`).join('')}</div></section>`;
 }

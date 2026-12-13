@@ -25,6 +25,25 @@ export function level(points = 0) {
   return { ...cur, n: k + 1, next: nxt, pct: nxt ? Math.round(((points - cur.min) / (nxt.min - cur.min)) * 100) : 100 };
 }
 
+// مستويات «المستوى المتقدم» — نقاط التحدي معزولة عن النقاط العادية
+export const CH_LEVELS = [
+  { min: 0, name: 'Starter', icon: '🌱' }, { min: 100, name: 'Thinker', icon: '💡' }, { min: 250, name: 'Reader', icon: '📖' },
+  { min: 500, name: 'Speaker', icon: '🎤' }, { min: 900, name: 'Achiever', icon: '🚀' }, { min: 1500, name: 'Master', icon: '👑' },
+];
+export function chLevel(points = 0) {
+  let k = 0; CH_LEVELS.forEach((l, i) => { if (points >= l.min) k = i; });
+  const cur = CH_LEVELS[k], nxt = CH_LEVELS[k + 1];
+  return { ...cur, n: k + 1, next: nxt, pct: nxt ? Math.round(((points - cur.min) / (nxt.min - cur.min)) * 100) : 100 };
+}
+// وقت نسبي: «قبل ساعتين» / «أمس 8:30 م»
+export function seenText(ts) {
+  if (!ts) return 'لا يوجد';
+  const d = new Date(ts), s = (Date.now() - d) / 1000;
+  if (s < 120) return 'الآن'; if (s < 3600) return `قبل ${Math.round(s / 60)} دقيقة`; if (s < 86400 && new Date().toDateString() === d.toDateString()) return `اليوم ${d.toLocaleTimeString('ar-SA', { hour: 'numeric', minute: '2-digit' })}`;
+  const y = new Date(); y.setDate(y.getDate() - 1); if (y.toDateString() === d.toDateString()) return `أمس ${d.toLocaleTimeString('ar-SA', { hour: 'numeric', minute: '2-digit' })}`;
+  return d.toLocaleDateString('ar-SA', { weekday: 'long', day: 'numeric', month: 'long' });
+}
+
 export const BADGES = [
   { id: 'first', icon: '🚀', name: 'الخطوة الأولى', desc: 'أكملي أول نشاط', test: s => s.attempts >= 1 },
   { id: 'p100', icon: '⭐', name: 'جامعة النقاط', desc: 'اجمعي 100 نقطة', test: s => s.points >= 100 },
@@ -47,7 +66,7 @@ export async function studentStats(p) {
     db.listProjects({ school_id: p.school_id }), own ? db.listSaved() : Promise.resolve([]),
   ]);
   const pct = a => a.total ? a.score / a.total : 0;
-  const modes = new Set(); att.forEach(a => (a.details || []).forEach(d => modes.add(d.mode)));
+  const modes = new Set(); att.forEach(a => (Array.isArray(a.details) ? a.details : []).forEach(d => modes.add(d.mode)));
   const s = {
     points: p.points || 0, attempts: att.length, perfect: att.filter(a => a.total && a.score === a.total).length,
     passedActs: att.filter(a => a.activity_id && pct(a) >= 0.7).length, recordings: recs.length,

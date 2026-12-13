@@ -9,8 +9,13 @@ export const fmtDate = (iso, withTime = false) => {
   if (!iso) return ''; const d = new Date(iso);
   return d.toLocaleDateString('ar-SA-u-ca-gregory', { day: 'numeric', month: 'short', ...(withTime ? { hour: 'numeric', minute: '2-digit' } : {}) });
 };
-export const weekStart = () => { // الأسبوع يبدأ الأحد
-  const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - d.getDay()); return d.toISOString();
+export const weekStart = () => { // الأسبوع يبدأ الأحد 00:00 بتوقيت الرياض (مهما كان توقيت الجهاز)
+  const k = new Date(Date.now() + 3 * 3600e3); k.setUTCHours(0, 0, 0, 0); k.setUTCDate(k.getUTCDate() - k.getUTCDay());
+  return new Date(k.getTime() - 3 * 3600e3).toISOString();
+};
+
+export const dayStart = () => { // بداية اليوم 00:00 بتوقيت الرياض
+  const k = new Date(Date.now() + 3 * 3600e3); k.setUTCHours(0, 0, 0, 0); return new Date(k.getTime() - 3 * 3600e3).toISOString();
 };
 
 export function toast(msg, type = '') {

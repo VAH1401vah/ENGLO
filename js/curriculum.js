@@ -16,11 +16,13 @@ const UNIT_ICONS = ['📘', '🌍', '🏠', '🍎', '⚽', '🎨', '✈️', '�
 
 // كل محتوى الوحدة: القوائم المدموجة (كلمات + ألغاز + أسئلة)
 export async function unitData(grade, no) {
-  const lists = sortLists((await db.listWordLists({ school_id: state.schoolId, grade, class_id: isStaff(state.me) ? undefined : state.me.class_id })).filter(l => l.unit_no === no && !l.extras?.exam));
+  const all = (await db.listWordLists({ school_id: state.schoolId, grade, class_id: isStaff(state.me) ? undefined : state.me.class_id })).filter(l => l.unit_no === no);
+  const adv = all.find(l => l.extras?.advanced) || null;
+  const lists = sortLists(all.filter(l => !l.extras?.exam && !l.extras?.advanced));
   const words = []; const seen = new Set(); const extras = { riddles: [], questions: [] };
   lists.forEach(l => { (l.words || []).forEach(w => { if (!seen.has(w.en)) { seen.add(w.en); words.push(w); } });
     extras.riddles.push(...(l.extras?.riddles || [])); extras.questions.push(...(l.extras?.questions || [])); });
-  return { lists, words, extras };
+  return { lists, words, extras, adv };
 }
 
 async function journeyState(grade) {
@@ -81,7 +83,7 @@ export async function viewUnit(v, { no, grade: gParam }) {
   const staff = isStaff(state.me);
   let chLocked = false;
   if (!staff) { const js = await journeyState(grade); chLocked = !!js.stations.find(s => s.no === no)?.locked; }
-  const [{ lists, words, extras }, units, acts] = await Promise.all([unitData(grade, no), db.listUnits({ school_id: state.schoolId, grade }), db.listActivities({ school_id: state.schoolId, class_id: staff ? undefined : state.me.class_id })]);
+  const [{ lists, words, extras, adv }, units, acts] = await Promise.all([unitData(grade, no), db.listUnits({ school_id: state.schoolId, grade }), db.listActivities({ school_id: state.schoolId, class_id: staff ? undefined : state.me.class_id })]);
   const u = units.find(x => x.no === no) || {};
   const ids = new Set(lists.map(l => l.id)); const uActs = acts.filter(a => ids.has(a.list_id));
   const modes = availableModes(words, extras); const key = `u-${encodeURIComponent(grade)}-${no}`;
@@ -92,14 +94,16 @@ export async function viewUnit(v, { no, grade: gParam }) {
     <div class="stats small">${[['📖', words.length, 'كلمة'], ['🧠', extras.riddles.length, 'لغز'], ['❓', extras.questions.length, 'سؤال'], ['📝', uActs.length, 'مهمة']].map(([i, n, t]) => `<div class="stat"><span>${i}</span><b>${n}</b><small>${t}</small></div>`).join('')}</div>
     ${chLocked ? `<div class="challenge-btn locked"><span>🔒</span><div><b>تحدي الوحدة مقفل</b><small>اجتازي تحدي الوحدة السابقة أولاً — وتقدرين الآن تتدرّبين على كل محتوى هذه الوحدة 💪</small></div></div>`
       : `<a class="challenge-btn" href="#/play/${key}/unit"><span>🏆</span><div><b>تحدي الوحدة</b><small>${isVisitor() ? '👀 تجربة — النتيجة لا تُحفظ' : `أسئلة منوّعة من كل الوحدة — اجتازيها بـ ${Math.round((CONFIG.PASS_RATIO || 0.7) * 100)}٪ لتفتحي المحطة التالية`}</small></div></a>`}
+    ${adv ? `<a class="adv-card" href="#/adv/${adv.id}"><span class="adv-ic">🚀</span><div class="grow"><b class="en">Advanced Level — Unit ${no}</b><small class="en">English only • Higher-order • Reading • Speaking</small><small>نقاط تحدي مستقلة وسلّم خاص في لوحة الشرف</small></div><span class="go">←</span></a>` : ''}
     <h3 class="sec-title">🗂️ أقسام الوحدة</h3><div class="cards-grid">${lists.map((l, i) => listCard(l, i)).join('')}</div>
     <h3 class="sec-title">🎮 العبي بكلمات الوحدة</h3>
     <div class="modes">${modes.map(m => `<a class="mode" href="#/play/${key}/${m}"><span>${MODES[m].icon}</span>${MODES[m].title}</a>`).join('')}</div>
     ${uActs.length ? `<h3 class="sec-title">📝 مهام الوحدة</h3>${uActs.map(a => `<a class="act-card" href="#/activity/${a.id}"><div class="act-ic">${a.kind === 'test' ? '📝' : '✏️'}</div><div class="grow"><b>${esc(a.title)}</b><div class="muted small">${a.question_count} سؤال</div></div><span class="go">ابدئي ←</span></a>`).join('')}` : ''}`}
-    ${staff ? `<div class="row wrap"><button class="btn ghost" data-new>＋ قائمة لهذه الوحدة</button><button class="btn ai-btn" data-ai>🤖 من ملف PDF لهذه الوحدة</button></div>` : ''}`;
+    ${staff ? `<div class="row wrap"><button class="btn ghost" data-new>＋ قائمة لهذه الوحدة</button><button class="btn ai-btn" data-ai>🤖 من ملف PDF لهذه الوحدة</button>${adv ? '' : '<button class="btn ghost" data-adv>🚀 مستوى متقدم لهذه الوحدة</button>'}</div>` : ''}`;
   if (staff) {
     $('[data-new]', v).onclick = () => { state.listPreset = { grade, unit_no: no }; go('t/list/new'); };
     $('[data-ai]', v).onclick = () => { state.listPreset = { grade, unit_no: no }; go('t/ai'); };
+    const ab = $('[data-adv]', v); if (ab) ab.onclick = () => { state.listPreset = { grade, unit_no: no }; go('t/adv/new'); };
   }
 }
 
